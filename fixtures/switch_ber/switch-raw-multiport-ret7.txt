@@ -1,0 +1,193 @@
+# unit_id: U04
+fpp11( 11)  up  8  800G  800G-DR8  RS544-2xN
+fpp12( 12)  up  8  800G  800G-DR8  RS544-2xN
+fpp13( 13)  up  8  800G  800G-DR8  RS544-2xN
+fpp24( 24)  up  8  800G  800G-DR8  RS544-2xN
+
+SFP test all
+Port 11:
+  Vendor Name       : GenericOptics
+  Vendor Part Num   : OSFP-800G-DR8
+  Vendor Serial Num : SN-OPT-800G-0011
+  Medium Type       : Optical (800G-DR8)
+  Temperature       : 40.1 C
+Port 12:
+  Failed to read vendor_part_num, ret=7
+  Vendor Name       : -
+  Vendor Part Num   : -
+  Vendor Serial Num : -
+Port 13:
+  Vendor Name       : GenericOptics
+  Vendor Part Num   : OSFP-800G-DR8
+  Vendor Serial Num : SN-OPT-800G-0013
+  Medium Type       : Optical (800G-DR8)
+  Temperature       : 41.0 C
+Port 24:
+  Vendor Name       : GenericOptics
+  Vendor Part Num   : OSFP-800G-DR8
+  Vendor Serial Num : N/A
+  Medium Type       : Optical (800G-DR8)
+  Temperature       : 42.0 C
+
+2026-12-08 15:01:00 ====
+fpp11[0] : 1.1e-08
+fpp11[1] : 1.3e-08
+fpp11[2] : 1.2e-08
+fpp11[3] : 1.4e-08
+fpp11[4] : 1.0e-08
+fpp11[5] : 1.2e-08
+fpp11[6] : 1.5e-08
+fpp11[7] : 1.1e-08
+fpp12[0] : 1.5e-08
+fpp12[1] : 1.7e-08
+fpp12[2] : 6.10e-05
+fpp12[3] : 1.4e-08
+fpp12[4] : 1.8e-08
+fpp12[5] : 1.3e-08
+fpp12[6] : 1.6e-08
+fpp12[7] : 1.2e-08
+fpp13[0] : 1.2e-08
+fpp13[1] : 1.1e-08
+fpp13[2] : 1.3e-08
+fpp13[3] : 1.0e-08
+fpp13[4] : 1.4e-08
+fpp13[5] : 1.2e-08
+fpp13[6] : 1.3e-08
+fpp13[7] : 1.1e-08
+fpp24[0] : 1.4e-08
+fpp24[1] : 1.2e-08
+fpp24[2] : 1.3e-08
+fpp24[3] : 1.5e-08
+fpp24[4] : 1.1e-08
+fpp24[5] : 2.40e-05
+fpp24[6] : 1.2e-08
+fpp24[7] : 1.3e-08
+
+2026-12-08 15:02:00 ====
+fpp11[0] : 1.2e-08
+fpp11[1] : 1.1e-08
+fpp11[2] : 1.3e-08
+fpp11[3] : 1.2e-08
+fpp11[4] : 1.4e-08
+fpp11[5] : 1.1e-08
+fpp11[6] : 1.2e-08
+fpp11[7] : 1.0e-08
+fpp12[0] : 1.6e-08
+fpp12[1] : 1.8e-08
+fpp12[2] : 1.85e-04
+fpp12[3] : 1.5e-08
+fpp12[4] : 1.7e-08
+fpp12[5] : 1.4e-08
+fpp12[6] : 1.5e-08
+fpp12[7] : 1.3e-08
+fpp13[0] : 1.1e-08
+fpp13[1] : 1.2e-08
+fpp13[2] : 1.0e-08
+fpp13[3] : 1.3e-08
+fpp13[4] : 1.1e-08
+fpp13[5] : 1.2e-08
+fpp13[6] : 1.4e-08
+fpp13[7] : 1.2e-08
+fpp24[0] : 1.3e-08
+fpp24[1] : 1.5e-08
+fpp24[2] : 1.2e-08
+fpp24[3] : 1.4e-08
+fpp24[4] : 1.2e-08
+fpp24[5] : 4.10e-05
+fpp24[6] : 1.3e-08
+fpp24[7] : 1.2e-08
+
+2026-12-08 15:03:00 ====
+fpp11[0] : 1.0e-08
+fpp11[1] : 1.2e-08
+fpp11[2] : 1.1e-08
+fpp11[3] : 1.3e-08
+fpp11[4] : 1.2e-08
+fpp11[5] : 1.1e-08
+fpp11[6] : 1.3e-08
+fpp11[7] : 1.2e-08
+fpp12[0] : 1.4e-08
+fpp12[1] : 1.5e-08
+fpp12[2] : 8.20e-05
+fpp12[3] : 1.3e-08
+fpp12[4] : 1.6e-08
+fpp12[5] : 1.2e-08
+fpp12[6] : 1.5e-08
+fpp12[7] : 1.4e-08
+fpp13[0] : 1.3e-08
+fpp13[1] : 1.1e-08
+fpp13[2] : 1.2e-08
+fpp13[3] : 1.4e-08
+fpp13[4] : 1.1e-08
+fpp13[5] : 1.3e-08
+fpp13[6] : 1.2e-08
+fpp13[7] : 1.0e-08
+fpp24[0] : 1.2e-08
+fpp24[1] : 1.4e-08
+fpp24[2] : 1.3e-08
+fpp24[3] : 1.1e-08
+fpp24[4] : 1.5e-08
+fpp24[5] : 6.40e-05
+fpp24[6] : 1.2e-08
+fpp24[7] : 1.4e-08
+
+2026-12-08 15:04:00 ====
+fpp11[0] : 1.1e-08
+fpp11[1] : 1.0e-08
+fpp11[2] : 1.2e-08
+fpp11[3] : 1.3e-08
+fpp11[4] : 1.1e-08
+fpp11[5] : 1.2e-08
+fpp11[6] : 1.1e-08
+fpp11[7] : 1.3e-08
+fpp12[0] : 1.3e-08
+fpp12[1] : 1.4e-08
+fpp12[2] : 4.20e-05
+fpp12[3] : 1.2e-08
+fpp12[4] : 1.5e-08
+fpp12[5] : 1.3e-08
+fpp12[6] : 1.4e-08
+fpp12[7] : 1.1e-08
+fpp13[0] : 1.2e-08
+fpp13[1] : 1.3e-08
+fpp13[2] : 1.1e-08
+fpp13[3] : 1.2e-08
+fpp13[4] : 1.0e-08
+fpp13[5] : 1.4e-08
+fpp13[6] : 1.1e-08
+fpp13[7] : 1.2e-08
+fpp24[0] : 1.4e-08
+fpp24[1] : 1.2e-08
+fpp24[2] : 1.3e-08
+fpp24[3] : 1.5e-08
+fpp24[4] : 1.1e-08
+fpp24[5] : 2.10e-05
+fpp24[6] : 1.4e-08
+fpp24[7] : 1.2e-08
+
+SFP test all
+Port 11:
+  Vendor Name       : GenericOptics
+  Vendor Part Num   : OSFP-800G-DR8
+  Vendor Serial Num : SN-OPT-800G-0011
+  Medium Type       : Optical (800G-DR8)
+  Temperature       : 43.2 C
+Port 12:
+  Failed to read vendor_name, ret=7
+  Failed to read vendor_part_num, ret=7
+  Failed to read vendor_serial_num, ret=7
+  Vendor Name       : -
+  Vendor Part Num   : -
+  Vendor Serial Num : -
+Port 13:
+  Vendor Name       : GenericOptics
+  Vendor Part Num   : OSFP-800G-DR8
+  Vendor Serial Num : SN-OPT-800G-0013
+  Medium Type       : Optical (800G-DR8)
+  Temperature       : 43.8 C
+Port 24:
+  Vendor Name       : GenericOptics
+  Vendor Part Num   : OSFP-800G-DR8
+  Vendor Serial Num : SN-OPT-800G-0024
+  Medium Type       : Optical (800G-DR8)
+  Temperature       : 44.6 C

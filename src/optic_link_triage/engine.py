@@ -476,8 +476,38 @@ def _run_detectors(
     if align_err > 0:
         mac_reasons.append(f"align errors {align_err}")
 
+    sample_spike_note: str | None = None
+    is_transient_spike = False
+    if fec.ber_sample_count > 1 and ber is not None:
+        if fec.peak_sample_index is not None and fec.latest_pre_fec_ber is not None:
+            sample_spike_note = (
+                f"peak_ber={ber:.2e} in sample {fec.peak_sample_index}/{fec.ber_sample_count} "
+                f"(latest={fec.latest_pre_fec_ber:.2e})"
+            )
+        elif fec.peak_sample_index is not None:
+            sample_spike_note = (
+                f"peak_ber={ber:.2e} in sample {fec.peak_sample_index}/{fec.ber_sample_count}"
+            )
+        if fec.latest_pre_fec_ber is not None and ber >= policy.pre_fec_ber_warn:
+            crossed_crit = (
+                ber >= policy.pre_fec_ber_critical
+                and fec.latest_pre_fec_ber < policy.pre_fec_ber_critical
+            )
+            crossed_warn = fec.latest_pre_fec_ber < policy.pre_fec_ber_warn
+            significant_decay = (
+                fec.latest_pre_fec_ber > 0.0 and ber >= 2.0 * fec.latest_pre_fec_ber
+            )
+            is_transient_spike = crossed_crit or crossed_warn or significant_decay
+
+    fec_match_annotations: tuple[tuple[str, AnnotationValue], ...] = (
+        (("ber_transient_spike", True),) if is_transient_spike else ()
+    )
+
     if fec_crit_reasons or mac_reasons:
         detector_name = "fec_ber_cliff_critical" if fec_crit_reasons else "mac_link_errors"
+        crit_evidence = list(fec_crit_reasons + mac_reasons)
+        if sample_spike_note is not None and ber is not None and ber >= policy.pre_fec_ber_critical:
+            crit_evidence.append(sample_spike_note)
         matches.append(
             DetectorMatch(
                 detector=detector_name,
@@ -485,7 +515,8 @@ def _run_detectors(
                 action="ISOLATE_LINK_AND_CAPTURE_FEC_COUNTERS",
                 severity="CRITICAL",
                 confidence=0.93 if fec_crit_reasons else 0.89,
-                evidence=tuple(fec_crit_reasons + mac_reasons),
+                evidence=tuple(crit_evidence),
+                annotations=fec_match_annotations,
             )
         )
     elif (
@@ -493,6 +524,12 @@ def _run_detectors(
         and ber is not None
         and policy.pre_fec_ber_warn <= ber < policy.pre_fec_ber_critical
     ):
+        warn_evidence = [
+            f"raw pre-FEC BER {ber:.2e} in warn band "
+            f"[{policy.pre_fec_ber_warn:.1e}, {policy.pre_fec_ber_critical:.1e})"
+        ]
+        if sample_spike_note is not None:
+            warn_evidence.append(sample_spike_note)
         matches.append(
             DetectorMatch(
                 detector="fec_ber_warn",
@@ -500,10 +537,8 @@ def _run_detectors(
                 action="SCHEDULE_OPTICAL_CLEAN_AND_MONITOR",
                 severity="WARN",
                 confidence=0.82,
-                evidence=(
-                    f"raw pre-FEC BER {ber:.2e} in warn band "
-                    f"[{policy.pre_fec_ber_warn:.1e}, {policy.pre_fec_ber_critical:.1e})",
-                ),
+                evidence=tuple(warn_evidence),
+                annotations=fec_match_annotations,
             )
         )
 
@@ -525,7 +560,9 @@ def _run_detectors(
     return matches
 
 
-def _merge_annotations(matches: list[DetectorMatch]) -> tuple[tuple[str, AnnotationValue], ...]:
+def _merge_annotations(
+    matches: list[DetectorMatch], telemetry: PortTelemetry | None = None
+) -> tuple[tuple[str, AnnotationValue], ...]:
     merged: dict[str, AnnotationValue] = {}
     for match in matches:
         for k, v in match.annotations:
@@ -533,6 +570,16 @@ def _merge_annotations(matches: list[DetectorMatch]) -> tuple[tuple[str, Annotat
                 merged[k] = merged[k] or v
             else:
                 merged[k] = v
+    if telemetry is not None:
+        fec = telemetry.fec
+        if fec.ber_sample_count > 1:
+            merged["ber_sample_count"] = fec.ber_sample_count
+            if fec.peak_sample_index is not None:
+                merged["peak_sample_index"] = fec.peak_sample_index
+            if fec.latest_pre_fec_ber is not None:
+                merged["latest_pre_fec_ber"] = fec.latest_pre_fec_ber
+        if telemetry.eeprom_read_error is not None:
+            merged["eeprom_read_error"] = telemetry.eeprom_read_error
     return tuple(sorted(merged.items()))
 
 
@@ -541,7 +588,7 @@ def evaluate_telemetry(telemetry: PortTelemetry, bundle: ProfileBundle) -> PortV
     profile = bundle.profiles[telemetry.profile_name]
     physics = compute_physics(telemetry, profile, bundle.env_defaults, bundle.fec_policy)
     matches = _run_detectors(telemetry, physics, bundle)
-    annotations = _merge_annotations(matches)
+    annotations = _merge_annotations(matches, telemetry)
 
     if not matches:
         score, is_down, ucw_delta = _compute_priority_score(

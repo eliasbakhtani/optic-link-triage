@@ -113,6 +113,10 @@ class FECMetrics:
     fec_type: str | None = None
     per_lane_pre_fec_ber: tuple[float | None, ...] = ()
     sync_lost_lanes: tuple[int, ...] = ()
+    ber_sample_count: int = 1
+    peak_sample_index: int | None = None
+    latest_pre_fec_ber: float | None = None
+    sample_worst_bers: tuple[float | None, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,6 +142,7 @@ class PortTelemetry:
     has_dom: bool = True
     thermal_drift_c_delta: float | None = None
     max_bias_delta_ma: float | None = None
+    eeprom_read_error: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

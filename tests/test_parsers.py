@@ -499,6 +499,125 @@ Et1/1/1
             self.assertIn("high_thermal_delta_from_cold_baseline", tel.parse_warnings)
             self.assertIn("high_bias_drift_from_cold_baseline", tel.parse_warnings)
 
+    def test_switch_ber_multisample_timestamp_spike_and_per_lane_worst(self) -> None:
+        fixture = ROOT / "fixtures" / "switch_ber" / "port-multisample-marginal-spike.txt"
+        tel = parse_telemetry_file(fixture, self.bundle)
+        self.assertEqual(tel.parser_format, "switch_ber")
+        self.assertEqual(tel.profile_name, "800G-DR8")
+        self.assertEqual(tel.module_serial, "SN-OPT-800G-0012")
+        self.assertIsNone(tel.eeprom_read_error)
+        self.assertEqual(tel.fec.ber_sample_count, 6)
+        self.assertEqual(tel.fec.peak_sample_index, 3)
+        self.assertAlmostEqual(tel.fec.raw_pre_fec_ber or 0.0, 5.05e-5, places=10)
+        self.assertAlmostEqual(tel.fec.latest_pre_fec_ber or 0.0, 1.96e-5, places=10)
+        self.assertEqual(len(tel.fec.sample_worst_bers), 6)
+        self.assertAlmostEqual(tel.fec.sample_worst_bers[0] or 0.0, 8.40e-6, places=10)
+        self.assertAlmostEqual(tel.fec.sample_worst_bers[2] or 0.0, 5.05e-5, places=10)
+        self.assertAlmostEqual(tel.fec.sample_worst_bers[5] or 0.0, 1.96e-5, places=10)
+        self.assertEqual(len(tel.fec.per_lane_pre_fec_ber), 8)
+        self.assertAlmostEqual(tel.fec.per_lane_pre_fec_ber[4] or 0.0, 5.05e-5, places=10)
+
+    def test_switch_ber_multisample_sample_header_and_separator_boundaries(self) -> None:
+        with_headers = """
+# profile: 400G-DR4
+=== Sample 1 ===
+fpp4[0] : 1.0e-8
+fpp4[1] : 1.2e-8
+fpp4[2] : 1.1e-8
+fpp4[3] : 1.3e-8
+Sample 2
+fpp4[0] : 4.2e-5
+fpp4[1] : 1.2e-8
+fpp4[2] : 1.1e-8
+fpp4[3] : 1.3e-8
+========
+fpp4[0] : 8.0e-6
+fpp4[1] : 1.1e-8
+fpp4[2] : 1.0e-8
+fpp4[3] : 1.2e-8
+"""
+        tel = parse_telemetry_text(with_headers, self.bundle, link_id="multi-hdr")
+        self.assertEqual(tel.fec.ber_sample_count, 3)
+        self.assertEqual(tel.fec.peak_sample_index, 2)
+        self.assertAlmostEqual(tel.fec.raw_pre_fec_ber or 0.0, 4.2e-5, places=10)
+        self.assertAlmostEqual(tel.fec.latest_pre_fec_ber or 0.0, 8.0e-6, places=10)
+
+    def test_switch_ber_duplicate_lane_within_same_sample_still_rejected(self) -> None:
+        dup_fpp = """
+# profile: 400G-DR4
+2026-12-08 14:01:00 ====
+fpp4[0] : 1.0e-8
+fpp4[1] : 1.2e-8
+fpp4[1] : 1.3e-8
+fpp4[2] : 1.1e-8
+fpp4[3] : 1.4e-8
+"""
+        with self.assertRaises(TelemetryParseError) as ctx:
+            parse_telemetry_text(dup_fpp, self.bundle, link_id="dup-fpp")
+        self.assertEqual(ctx.exception.reason_code, "duplicate_lane")
+
+        dup_no_boundary = """
+# profile: 400G-DR4
+fpp4[0] : 1.0e-8
+fpp4[1] : 1.2e-8
+fpp4[0] : 1.5e-8
+"""
+        with self.assertRaises(TelemetryParseError) as ctx2:
+            parse_telemetry_text(dup_no_boundary, self.bundle, link_id="dup-nobound")
+        self.assertEqual(ctx2.exception.reason_code, "duplicate_lane")
+
+    def test_switch_ber_eeprom_read_error_ret7_and_dash_serial(self) -> None:
+        ret7_log = """
+# profile: 400G-DR4
+fpp8( 8)  up  4  400G  400G-DR4  RS544
+Port 8:
+  Failed to read vendor_part_num, ret=7
+  Vendor Name       : -
+  Vendor Part Num   : -
+  Vendor Serial Num : -
+fpp8[0] : 1.2e-8
+fpp8[1] : 2.5e-5
+fpp8[2] : 1.4e-8
+fpp8[3] : 1.1e-8
+"""
+        tel = parse_telemetry_text(ret7_log, self.bundle, link_id="ret7-test")
+        self.assertEqual(tel.eeprom_read_error, "ret=7")
+        self.assertIsNone(tel.module_serial)
+        self.assertIn("eeprom_read_error", tel.parse_warnings)
+        self.assertIn("missing_or_invalid_module_serial", tel.parse_warnings)
+
+        alt_err = ret7_log.replace(
+            "Failed to read vendor_part_num, ret=7",
+            "eeprom read failed on port 8, ret=12",
+        )
+        tel2 = parse_telemetry_text(alt_err, self.bundle, link_id="ret12-test")
+        self.assertEqual(tel2.eeprom_read_error, "ret=12")
+        self.assertIn("eeprom_read_error", tel2.parse_warnings)
+
+    def test_switch_ber_ret7_in_earlier_sfp_pass_ignored_when_final_pass_succeeds(self) -> None:
+        text = """
+# profile: 400G-DR4
+SFP test all
+Port 6:
+  Failed to read vendor_part_num, ret=7
+  Vendor Serial Num : -
+SFP test all
+Port 6:
+  Vendor Name       : GenericOptics
+  Vendor Part Num   : QSFP-DD-400G-DR4
+  Vendor Serial Num : SN-OPT-400G-0006
+  Temperature       : 41.5 C
+fpp6[0] : 1.0e-8
+fpp6[1] : 1.1e-8
+fpp6[2] : 1.2e-8
+fpp6[3] : 1.3e-8
+"""
+        tel = parse_telemetry_text(text, self.bundle, link_id="sfp-retry")
+        self.assertIsNone(tel.eeprom_read_error)
+        self.assertEqual(tel.module_serial, "SN-OPT-400G-0006")
+        self.assertIn("multiple_sfp_passes_used_last", tel.parse_warnings)
+        self.assertNotIn("eeprom_read_error", tel.parse_warnings)
+
 
 if __name__ == "__main__":
     unittest.main()

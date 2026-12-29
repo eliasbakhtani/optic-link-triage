@@ -102,20 +102,35 @@ _SW_FPP_HDR_RE = re.compile(
 _SW_FPP_BER_RE = re.compile(r"^\s*(fpp\d+)\[(\d+)\]\s*:\s*([^\s]+)\s*$", re.I)
 _SW_PRBS_ROW_RE = re.compile(r"^\s*\|\s*(.+?)\s*\|\s*$")
 _SW_SFP_PASS_RE = re.compile(r"^\s*SFP\s+test\s+all\b", re.I)
+_SW_SAMPLE_HDR_RE = re.compile(
+    r"^\s*(?:[=\-*#]+\s*)?(?:"
+    r"\[?\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\]?"
+    r"|Sample\s*#?\s*\d+"
+    r")\b",
+    re.I,
+)
+_SW_SEP_LINE_RE = re.compile(r"^\s*[=\-]{5,}[=\-+\s]*$")
+_SW_EEPROM_ERR_RE = re.compile(
+    r"(?:Failed\s+to\s+read\b.*?\bret\s*=\s*(-?\d+)"
+    r"|eeprom\s+read\s+failed\b.*?\bret\s*=\s*(-?\d+)"
+    r"|i2c\s+read\s+failed\b.*?\bret\s*=\s*(-?\d+))",
+    re.I,
+)
 _SW_SERIAL_RE = re.compile(
-    r"\b(?:Module\s+)?Serial(?:\s+Number)?\s*:\s*(.+?)"
-    r"(?=\s{2,}|\s+(?:Vendor|Part\s+Number|Medium\s+Type|Media\s+Type|Cable\s+Type|"
+    r"\b(?:(?:Module|Vendor)\s+)?Serial(?:\s+(?:Number|Num))?\s*:\s*(.+?)"
+    r"(?=\s{2,}|\s+(?:Vendor|Part\s+(?:Number|Num)|Medium\s+Type|Media\s+Type|Cable\s+Type|"
     r"Temp(?:erature)?|Port)\s*:|$)",
     re.I,
 )
 _SW_MEDIA_RE = re.compile(
     r"\b(?:Medium|Media|Cable)\s+Type\s*:\s*(.+?)"
-    r"(?=\s{2,}|\s+(?:Vendor|Part\s+Number|Serial(?:\s+Number)?|Temp(?:erature)?|Port)\s*:|$)",
+    r"(?=\s{2,}|\s+(?:Vendor|Part\s+(?:Number|Num)|Serial(?:\s+(?:Number|Num))?|"
+    r"Temp(?:erature)?|Port)\s*:|$)",
     re.I,
 )
 _SW_PART_RE = re.compile(
-    r"\bPart\s+Number\s*:\s*(.+?)"
-    r"(?=\s{2,}|\s+(?:Vendor|Serial(?:\s+Number)?|Medium\s+Type|Media\s+Type|"
+    r"\b(?:Vendor\s+)?Part\s+(?:Number|Num)\s*:\s*(.+?)"
+    r"(?=\s{2,}|\s+(?:Vendor|Serial(?:\s+(?:Number|Num))?|Medium\s+Type|Media\s+Type|"
     r"Cable\s+Type|Temp(?:erature)?|Port)\s*:|$)",
     re.I,
 )
@@ -622,6 +637,10 @@ def _apply_meta_fec(base: FECMetrics, meta: dict[str, str], link_id: str) -> FEC
         fec_type=fec_type,
         per_lane_pre_fec_ber=base.per_lane_pre_fec_ber,
         sync_lost_lanes=base.sync_lost_lanes,
+        ber_sample_count=base.ber_sample_count,
+        peak_sample_index=base.peak_sample_index,
+        latest_pre_fec_ber=base.latest_pre_fec_ber,
+        sample_worst_bers=base.sample_worst_bers,
     )
 
 
@@ -1350,6 +1369,7 @@ def _parse_switch_ber(
     media_type = meta.get("media_type", "OPTICAL").upper()
     module_serial: str | None = _clean_module_serial(meta.get("module_serial"))
     saw_invalid_serial = False
+    eeprom_read_error: str | None = None
     parsed_temp: float | None = None
     warnings: list[str] = []
 
@@ -1359,12 +1379,41 @@ def _parse_switch_ber(
     skip_sfp_start = sfp_pass_indices[0] if len(sfp_pass_indices) > 1 else -1
     skip_sfp_end = sfp_pass_indices[-1] if len(sfp_pass_indices) > 1 else -1
 
-    lane_bers: dict[int, float | None] = {}
+    samples: list[dict[int, float | None]] = []
+    current_sample: dict[int, float | None] = {}
+    saw_boundary = False
     raw_sync_lost: set[int] = set()
+
+    def _record_lane_ber(raw_lane: int, val: float | None, kind: str) -> None:
+        nonlocal current_sample, saw_boundary
+        if raw_lane in current_sample:
+            if saw_boundary and raw_lane == min(current_sample):
+                samples.append(current_sample)
+                current_sample = {}
+                saw_boundary = False
+            else:
+                raise TelemetryParseError(
+                    "duplicate_lane", f"duplicate {kind} entry for lane {raw_lane}", link_id
+                )
+        else:
+            saw_boundary = False
+        current_sample[raw_lane] = val
 
     for idx, line in enumerate(body_lines):
         stripped = line.strip()
         if not stripped:
+            continue
+
+        if _SW_SAMPLE_HDR_RE.match(stripped):
+            if current_sample:
+                samples.append(current_sample)
+                current_sample = {}
+            saw_boundary = True
+            continue
+
+        if _SW_SEP_LINE_RE.match(stripped):
+            if current_sample:
+                saw_boundary = True
             continue
 
         # PRBS pipe-table row: | 27 : 0 : ISG11 : 5 : PRBS31 : 0 : LINK_DOWN : 0.0 : FAIL |
@@ -1375,23 +1424,24 @@ def _parse_switch_ber(
                 if port_name is None:
                     port_name = f"Port {parts[0]}"
                 raw_lane = int(parts[1])
-                if raw_lane in lane_bers:
-                    raise TelemetryParseError(
-                        "duplicate_lane", f"duplicate PRBS entry for lane {raw_lane}", link_id
-                    )
                 sync_status = parts[6].upper()
                 ber_tok = parts[7]
                 if sync_status in _SYNC_LOST_STATES:
-                    lane_bers[raw_lane] = None
+                    _record_lane_ber(raw_lane, None, "PRBS")
                     raw_sync_lost.add(raw_lane)
                 else:
-                    lane_bers[raw_lane] = _parse_ber(
-                        ber_tok, f"lane_{raw_lane}.pre_fec_ber", link_id
-                    )
+                    ber_val = _parse_ber(ber_tok, f"lane_{raw_lane}.pre_fec_ber", link_id)
+                    _record_lane_ber(raw_lane, ber_val, "PRBS")
             continue
 
         # Ignore metadata from earlier SFP test all passes when multiple passes exist.
         if skip_sfp_start <= idx < skip_sfp_end:
+            continue
+
+        m_eeprom_err = _SW_EEPROM_ERR_RE.search(stripped)
+        if m_eeprom_err:
+            ret_num = next(g for g in m_eeprom_err.groups() if g is not None)
+            eeprom_read_error = f"ret={ret_num}"
             continue
 
         m_fpp_hdr = _SW_FPP_HDR_RE.match(stripped)
@@ -1415,18 +1465,13 @@ def _parse_switch_ber(
             if port_name is None:
                 port_name = m_fpp_ber.group(1)
             raw_lane = int(m_fpp_ber.group(2))
-            if raw_lane in lane_bers:
-                raise TelemetryParseError(
-                    "duplicate_lane", f"duplicate BER entry for lane {raw_lane}", link_id
-                )
             val_tok = m_fpp_ber.group(3)
             if val_tok.upper() in _SYNC_LOST_STATES:
-                lane_bers[raw_lane] = None
+                _record_lane_ber(raw_lane, None, "BER")
                 raw_sync_lost.add(raw_lane)
             else:
-                lane_bers[raw_lane] = _parse_ber(
-                    val_tok, f"lane_{raw_lane}.pre_fec_ber", link_id
-                )
+                ber_val = _parse_ber(val_tok, f"lane_{raw_lane}.pre_fec_ber", link_id)
+                _record_lane_ber(raw_lane, ber_val, "BER")
             continue
 
         m_port = _SW_PORT_PREFIX_RE.match(stripped)
@@ -1465,22 +1510,27 @@ def _parse_switch_ber(
         if m_temp:
             parsed_temp = _parse_finite_float(m_temp.group(1), "temperature_c", link_id)
 
-    if not lane_bers:
+    if current_sample:
+        samples.append(current_sample)
+
+    if not samples:
         raise TelemetryParseError(
             "missing_lanes", "no switch_ber lane BER readings found in telemetry", link_id
         )
 
+    if eeprom_read_error is not None:
+        warnings.append("eeprom_read_error")
+
     if module_serial is None or saw_invalid_serial:
         warnings.append("missing_or_invalid_module_serial")
 
-    indices = sorted(lane_bers.keys())
+    indices = sorted({lane for sample in samples for lane in sample})
     if indices[0] == 0:
         expected = list(range(0, len(indices)))
         if indices != expected:
             raise TelemetryParseError(
                 "gapped_lanes", f"expected contiguous lanes {expected}, got {indices}", link_id
             )
-        per_lane_ber = tuple(lane_bers[i] for i in indices)
         sync_lost = tuple(i + 1 for i in sorted(raw_sync_lost))
     else:
         expected = list(range(1, len(indices) + 1))
@@ -1488,11 +1538,27 @@ def _parse_switch_ber(
             raise TelemetryParseError(
                 "gapped_lanes", f"expected contiguous lanes {expected}, got {indices}", link_id
             )
-        per_lane_ber = tuple(lane_bers[i] for i in indices)
         sync_lost = tuple(sorted(raw_sync_lost))
 
-    finite_bers = [b for b in per_lane_ber if b is not None]
-    worst_ber = max(finite_bers) if finite_bers else None
+    per_lane_list: list[float | None] = []
+    for lane_idx in indices:
+        lane_vals = [s[lane_idx] for s in samples if lane_idx in s and s[lane_idx] is not None]
+        per_lane_list.append(max(lane_vals) if lane_vals else None)
+    per_lane_ber = tuple(per_lane_list)
+
+    sample_worst_list: list[float | None] = []
+    for sample in samples:
+        s_finite = [b for b in sample.values() if b is not None]
+        sample_worst_list.append(max(s_finite) if s_finite else None)
+    sample_worst_bers = tuple(sample_worst_list)
+
+    peak_ber: float | None = None
+    peak_sample_index: int | None = None
+    for s_idx, s_worst in enumerate(sample_worst_bers, start=1):
+        if s_worst is not None and (peak_ber is None or s_worst > peak_ber):
+            peak_ber = s_worst
+            peak_sample_index = s_idx
+    latest_ber = sample_worst_bers[-1]
 
     if media_type == "DAC":
         temperature_c: float | None = None
@@ -1501,10 +1567,14 @@ def _parse_switch_ber(
 
     fec = _apply_meta_fec(
         FECMetrics(
-            raw_pre_fec_ber=worst_ber,
+            raw_pre_fec_ber=peak_ber,
             fec_type=fec_type,
             per_lane_pre_fec_ber=per_lane_ber,
             sync_lost_lanes=sync_lost,
+            ber_sample_count=len(samples),
+            peak_sample_index=peak_sample_index,
+            latest_pre_fec_ber=latest_ber,
+            sample_worst_bers=sample_worst_bers,
         ),
         meta,
         link_id,
@@ -1524,6 +1594,7 @@ def _parse_switch_ber(
         media_type=media_type,
         module_serial=module_serial,
         has_dom=False,
+        eeprom_read_error=eeprom_read_error,
     )
 
 
@@ -1668,6 +1739,10 @@ def apply_baseline(telemetry: PortTelemetry, baseline_path: Path) -> PortTelemet
         fec_type=cur_fec.fec_type,
         per_lane_pre_fec_ber=cur_fec.per_lane_pre_fec_ber,
         sync_lost_lanes=cur_fec.sync_lost_lanes,
+        ber_sample_count=cur_fec.ber_sample_count,
+        peak_sample_index=cur_fec.peak_sample_index,
+        latest_pre_fec_ber=cur_fec.latest_pre_fec_ber,
+        sample_worst_bers=cur_fec.sample_worst_bers,
     )
     return PortTelemetry(
         link_id=telemetry.link_id,
@@ -1689,6 +1764,7 @@ def apply_baseline(telemetry: PortTelemetry, baseline_path: Path) -> PortTelemet
         has_dom=telemetry.has_dom,
         thermal_drift_c_delta=thermal_drift_c_delta,
         max_bias_delta_ma=max_bias_delta_ma,
+        eeprom_read_error=telemetry.eeprom_read_error,
     )
 
 

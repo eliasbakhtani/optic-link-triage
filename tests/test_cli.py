@@ -132,6 +132,73 @@ class CLITests(unittest.TestCase):
         self.assertEqual(rc_miss, 2)
         self.assertIn("error:", err_miss)
 
+    def test_analyze_multisample_marginal_spike_cli_table_and_json(self) -> None:
+        spike = ROOT / "fixtures" / "switch_ber" / "port-multisample-marginal-spike.txt"
+        rc_tbl, out_tbl, _ = _run_cli(["analyze", str(spike), "--format", "table"])
+        self.assertEqual(rc_tbl, 10)
+        self.assertIn("5.05e-05", out_tbl)
+        self.assertIn("sample 3/6", out_tbl)
+        self.assertIn("ber_transient_spike=True", out_tbl)
+
+        rc_json, out_json, _ = _run_cli(["analyze", str(spike), "--format", "json"])
+        self.assertEqual(rc_json, 10)
+        data = json.loads(out_json)
+        self.assertEqual(data["status"], "WARN")
+        self.assertEqual(data["annotations"]["ber_transient_spike"], True)
+        self.assertEqual(data["annotations"]["ber_sample_count"], 6)
+        self.assertEqual(data["annotations"]["peak_sample_index"], 3)
+
+    def test_extract_subcommand_port_serial_all_failing_and_neighbor_context(self) -> None:
+        tx = ROOT / "fixtures" / "switch_ber" / "switch-raw-multiport-ret7.txt"
+
+        rc_p, out_p, _ = _run_cli(
+            ["extract", str(tx), "--port", "12", "--neighbor-context", "--format", "table"]
+        )
+        self.assertEqual(rc_p, 10)
+        self.assertIn("U04:fpp12", out_p)
+        self.assertIn("eeprom_read_error=ret=7", out_p)
+        self.assertIn("SN-OPT-800G-0011", out_p)
+        self.assertIn("SN-OPT-800G-0013", out_p)
+
+        rc_sn, out_sn, _ = _run_cli(
+            ["extract", str(tx), "--serial", "SN-OPT-800G-0024", "--format", "json"]
+        )
+        self.assertEqual(rc_sn, 10)
+        sn_data = json.loads(out_sn)
+        self.assertEqual(sn_data["mode"], "serial")
+        self.assertEqual(sn_data["results"][0]["port_num"], 24)
+
+        rc_all, out_all, _ = _run_cli(
+            ["extract", str(tx), "--all-failing", "--unit", "U77", "--format", "table"]
+        )
+        self.assertEqual(rc_all, 10)
+        self.assertIn("U77", out_all)
+        self.assertIn("fpp12", out_all)
+        self.assertIn("fpp24", out_all)
+        self.assertNotIn("fpp11", out_all)
+
+    def test_extract_subcommand_serial_fallback_and_error_exit_codes(self) -> None:
+        tx = ROOT / "fixtures" / "switch_ber" / "switch-raw-multiport-ret7.txt"
+        rc_fb, out_fb, _ = _run_cli(
+            ["extract", str(tx), "--serial", "UNKNOWN123", "--format", "json"]
+        )
+        self.assertEqual(rc_fb, 20)
+        fb_data = json.loads(out_fb)
+        self.assertEqual(fb_data["mode"], "serial_fallback")
+        self.assertEqual(len(fb_data["unreadable_fallbacks"]), 1)
+        fb_entry = fb_data["unreadable_fallbacks"][0]
+        self.assertEqual(fb_entry["port_num"], 12)
+        self.assertEqual(fb_entry["eeprom_read_error"], "ret=7")
+        self.assertIsNone(fb_entry["module_serial"])
+
+        rc_bad_port, _, err_bad_port = _run_cli(["extract", str(tx), "--port", "999"])
+        self.assertEqual(rc_bad_port, 2)
+        self.assertIn("error:", err_bad_port)
+
+        rc_missing, _, err_missing = _run_cli(["extract", str(tx.parent / "missing-tx.txt")])
+        self.assertEqual(rc_missing, 2)
+        self.assertIn("error:", err_missing)
+
 
 if __name__ == "__main__":
     unittest.main()

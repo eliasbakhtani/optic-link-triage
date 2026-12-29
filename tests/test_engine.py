@@ -522,6 +522,106 @@ Effective Physical Errors      : 0
                 "shared_dom_inherited_from_primary_pf", by_id["port-dual-pf0"].parse_warnings
             )
 
+    def test_multisample_marginal_spike_fixture_gates_on_peak_with_transient_annotation(
+        self,
+    ) -> None:
+        fixture = ROOT / "fixtures" / "switch_ber" / "port-multisample-marginal-spike.txt"
+        verdict = analyze_file(fixture, self.bundle)
+        self.assertEqual(verdict.status, "WARN")
+        self.assertEqual(verdict.fault_group, "fec_ber_cliff")
+        self.assertEqual(verdict.action, "SCHEDULE_OPTICAL_CLEAN_AND_MONITOR")
+        self.assertEqual(verdict.exit_code, 10)
+        ann = dict(verdict.annotations)
+        self.assertEqual(ann.get("ber_transient_spike"), True)
+        self.assertEqual(ann.get("ber_sample_count"), 6)
+        self.assertEqual(ann.get("peak_sample_index"), 3)
+        self.assertAlmostEqual(float(ann["latest_pre_fec_ber"]), 1.96e-5, places=10)
+        self.assertTrue(
+            any(
+                "peak_ber=5.05e-05 in sample 3/6 (latest=1.96e-05)" in ev
+                for ev in verdict.evidence
+            )
+        )
+
+    def test_multisample_critical_spike_dropping_below_critical_marks_transient(self) -> None:
+        tel = PortTelemetry(
+            link_id="crit-spike",
+            parser_format="switch_ber",
+            profile_name="800G-DR8",
+            temperature_c=44.0,
+            voltage_v=None,
+            lanes=(),
+            fec=FECMetrics(
+                raw_pre_fec_ber=1.5e-4,
+                per_lane_pre_fec_ber=(1.5e-4,) + (1.0e-8,) * 7,
+                ber_sample_count=4,
+                peak_sample_index=2,
+                latest_pre_fec_ber=2.0e-5,
+                sample_worst_bers=(1.2e-5, 1.5e-4, 4.0e-5, 2.0e-5),
+            ),
+            has_dom=False,
+        )
+        verdict = evaluate_telemetry(tel, self.bundle)
+        self.assertEqual(verdict.status, "CRITICAL")
+        self.assertEqual(verdict.exit_code, 10)
+        ann = dict(verdict.annotations)
+        self.assertEqual(ann.get("ber_transient_spike"), True)
+        self.assertEqual(ann.get("ber_sample_count"), 4)
+        self.assertEqual(ann.get("peak_sample_index"), 2)
+        self.assertTrue(
+            any(
+                "peak_ber=1.50e-04 in sample 2/4 (latest=2.00e-05)" in ev
+                for ev in verdict.evidence
+            )
+        )
+
+    def test_multisample_steady_degradation_is_not_transient_spike(self) -> None:
+        tel = PortTelemetry(
+            link_id="steady-deg",
+            parser_format="switch_ber",
+            profile_name="800G-DR8",
+            temperature_c=44.0,
+            voltage_v=None,
+            lanes=(),
+            fec=FECMetrics(
+                raw_pre_fec_ber=6.0e-5,
+                per_lane_pre_fec_ber=(6.0e-5,) + (1.0e-8,) * 7,
+                ber_sample_count=3,
+                peak_sample_index=3,
+                latest_pre_fec_ber=6.0e-5,
+                sample_worst_bers=(2.0e-5, 4.0e-5, 6.0e-5),
+            ),
+            has_dom=False,
+        )
+        verdict = evaluate_telemetry(tel, self.bundle)
+        self.assertEqual(verdict.status, "WARN")
+        ann = dict(verdict.annotations)
+        self.assertNotIn("ber_transient_spike", ann)
+        self.assertEqual(ann.get("ber_sample_count"), 3)
+        self.assertEqual(ann.get("peak_sample_index"), 3)
+        self.assertAlmostEqual(float(ann["latest_pre_fec_ber"]), 6.0e-5, places=10)
+
+    def test_eeprom_read_error_propagates_to_verdict_annotations(self) -> None:
+        tel = PortTelemetry(
+            link_id="ret7-eng",
+            parser_format="switch_ber",
+            profile_name="800G-DR8",
+            temperature_c=None,
+            voltage_v=None,
+            lanes=(),
+            fec=FECMetrics(
+                raw_pre_fec_ber=1.2e-8,
+                per_lane_pre_fec_ber=(1.2e-8,) * 8,
+            ),
+            has_dom=False,
+            eeprom_read_error="ret=7",
+            parse_warnings=("eeprom_read_error", "missing_or_invalid_module_serial"),
+        )
+        verdict = evaluate_telemetry(tel, self.bundle)
+        self.assertEqual(verdict.status, "PASS")
+        self.assertEqual(dict(verdict.annotations).get("eeprom_read_error"), "ret=7")
+        self.assertIn("eeprom_read_error", verdict.parse_warnings)
+
 
 if __name__ == "__main__":
     unittest.main()

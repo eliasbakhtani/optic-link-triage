@@ -9,6 +9,7 @@ from typing import Any
 
 from .isolation import IsolationVerdict
 from .models import PortVerdict, RackQueueReport
+from .transcript import PortInventoryEntry, TranscriptReport
 
 
 def verdict_to_dict(verdict: PortVerdict) -> dict[str, Any]:
@@ -278,4 +279,180 @@ def format_isolation_verdict(verdict: IsolationVerdict, fmt: str) -> str:
         lines.append("reasons           :")
         for reason in verdict.reasons:
             lines.append(f"  - {reason}")
+    return "\n".join(lines)
+
+
+def _inventory_to_dict(entry: PortInventoryEntry) -> dict[str, Any]:
+    return {
+        "ber_sample_count": entry.ber_sample_count,
+        "eeprom_read_error": entry.eeprom_read_error,
+        "eeprom_readable": entry.eeprom_readable,
+        "fec_type": entry.fec_type,
+        "latest_ber": entry.latest_ber,
+        "link_state": entry.link_state,
+        "media_type": entry.media_type,
+        "module_serial": entry.module_serial,
+        "part_number": entry.part_number,
+        "peak_ber": entry.peak_ber,
+        "peak_sample_index": entry.peak_sample_index,
+        "port_name": entry.port_name,
+        "port_num": entry.port_num,
+        "speed": entry.speed,
+        "sync_lost_lanes": list(entry.sync_lost_lanes),
+        "temperature_c": entry.temperature_c,
+        "unit_id": entry.unit_id,
+        "vendor": entry.vendor,
+    }
+
+
+def transcript_report_to_dict(report: TranscriptReport) -> dict[str, Any]:
+    """Convert a TranscriptReport into a JSON-safe dictionary."""
+    return {
+        "exit_code": report.exit_code,
+        "mode": report.mode,
+        "notes": list(report.notes),
+        "profile_sha256": report.profile_sha256,
+        "query_port": report.query_port,
+        "query_serial": report.query_serial,
+        "results": [
+            {
+                "inventory": _inventory_to_dict(r.inventory),
+                "neighbor_eeprom": [_inventory_to_dict(n) for n in r.neighbor_eeprom],
+                "port_name": r.port_name,
+                "port_num": r.port_num,
+                "unit_id": r.unit_id,
+                "verdict": verdict_to_dict(r.verdict),
+            }
+            for r in report.results
+        ],
+        "schema_version": report.schema_version,
+        "sfp_pass_count": report.sfp_pass_count,
+        "source_path": report.source_path,
+        "total_ports_parsed": report.total_ports_parsed,
+        "unreadable_fallbacks": [
+            {
+                "action": fb.action,
+                "ber_sample_count": fb.ber_sample_count,
+                "eeprom_read_error": fb.eeprom_read_error,
+                "latest_ber": fb.latest_ber,
+                "module_serial": fb.module_serial,
+                "neighbor_eeprom": [_inventory_to_dict(n) for n in fb.neighbor_eeprom],
+                "peak_ber": fb.peak_ber,
+                "peak_sample_index": fb.peak_sample_index,
+                "port_name": fb.port_name,
+                "port_num": fb.port_num,
+                "status": fb.status,
+                "unit_id": fb.unit_id,
+                "verdict": verdict_to_dict(fb.verdict),
+            }
+            for fb in report.unreadable_fallbacks
+        ],
+        "unit_id": report.unit_id,
+        "warnings": list(report.warnings),
+    }
+
+
+def _fmt_ber(val: float | None) -> str:
+    return f"{val:.2e}" if val is not None else "-"
+
+
+def _fmt_sample(peak_idx: int | None, count: int) -> str:
+    if count <= 0:
+        return "-"
+    if peak_idx is None:
+        return f"-/{count}"
+    return f"{peak_idx}/{count}"
+
+
+def _append_neighbor_context(
+    lines: list[str], target_port: int, neighbors: tuple[PortInventoryEntry, ...]
+) -> None:
+    if not neighbors:
+        return
+    lines.append(f"neighbor_eeprom (around port {target_port}):")
+    for nb in neighbors:
+        marker = "*" if nb.port_num == target_port else " "
+        sn = nb.module_serial or "-"
+        part = nb.part_number or "-"
+        err = f" eeprom_err={nb.eeprom_read_error}" if nb.eeprom_read_error else ""
+        lines.append(
+            f"  {marker} Port {nb.port_num:<3} ({nb.port_name:<6}) "
+            f"sn={sn:<20} part={part:<18} media={nb.media_type}{err}"
+        )
+
+
+def format_transcript_report(report: TranscriptReport, fmt: str) -> str:
+    """Format a TranscriptReport as table or json."""
+    if fmt == "json":
+        return json.dumps(
+            transcript_report_to_dict(report), indent=2, sort_keys=True, allow_nan=False
+        )
+
+    unit_lbl = report.unit_id or "-"
+    header = (
+        f"optic-link-triage transcript extract "
+        f"(mode={report.mode} unit={unit_lbl} ports={report.total_ports_parsed} "
+        f"sfp_passes={report.sfp_pass_count} profiles={report.profile_sha256[:12]})"
+    )
+    lines = [header]
+    if report.warnings:
+        lines.append(f"warnings: {', '.join(report.warnings)}")
+    for note in report.notes:
+        lines.append(f"note    : {note}")
+
+    if report.results:
+        if len(report.results) == 1:
+            res = report.results[0]
+            lines.append("-" * 96)
+            lines.append(format_verdict(res.verdict, "table"))
+            lines.append(
+                f"module_serial : {res.inventory.module_serial or '-'} "
+                f"(eeprom_err={res.inventory.eeprom_read_error or 'none'})"
+            )
+            _append_neighbor_context(lines, res.port_num, res.neighbor_eeprom)
+            lines.append("-" * 96)
+        else:
+            cols = (
+                f"{'UNIT':<6}  {'PORT':<7}  {'SERIAL':<20}  {'STATUS':<14}  "
+                f"{'PEAK_BER':<10}  {'SAMPLE':<6}  {'EEPROM_ERR':<10}  {'ACTION':<38}  {'EXIT':>4}"
+            )
+            sep = "-" * len(cols)
+            lines.extend([sep, cols, sep])
+            for res in report.results:
+                inv = res.inventory
+                tel = res.telemetry
+                peak = tel.fec.raw_pre_fec_ber if tel is not None else inv.peak_ber
+                p_idx = tel.fec.peak_sample_index if tel is not None else inv.peak_sample_index
+                s_cnt = tel.fec.ber_sample_count if tel is not None else inv.ber_sample_count
+                lines.append(
+                    f"{(res.unit_id or '-'):<6}  {res.port_name:<7}  "
+                    f"{(inv.module_serial or '-'):<20}  {res.verdict.status:<14}  "
+                    f"{_fmt_ber(peak):<10}  {_fmt_sample(p_idx, s_cnt):<6}  "
+                    f"{(inv.eeprom_read_error or '-'):<10}  "
+                    f"{res.verdict.action:<38}  {res.verdict.exit_code:>4}"
+                )
+            lines.append(sep)
+            for res in report.results:
+                _append_neighbor_context(lines, res.port_num, res.neighbor_eeprom)
+
+    if report.unreadable_fallbacks:
+        cols = (
+            f"{'UNIT':<6}  {'PORT':<7}  {'STATUS':<14}  {'PEAK_BER':<10}  "
+            f"{'SAMPLE':<6}  {'LATEST_BER':<10}  {'EEPROM_ERR':<10}  {'ACTION':<38}"
+        )
+        sep = "-" * len(cols)
+        lines.extend([sep, cols, sep])
+        for fb in report.unreadable_fallbacks:
+            lines.append(
+                f"{(fb.unit_id or '-'):<6}  {fb.port_name:<7}  {fb.status:<14}  "
+                f"{_fmt_ber(fb.peak_ber):<10}  "
+                f"{_fmt_sample(fb.peak_sample_index, fb.ber_sample_count):<6}  "
+                f"{_fmt_ber(fb.latest_ber):<10}  {(fb.eeprom_read_error or '-'):<10}  "
+                f"{fb.action:<38}"
+            )
+        lines.append(sep)
+        for fb in report.unreadable_fallbacks:
+            _append_neighbor_context(lines, fb.port_num, fb.neighbor_eeprom)
+
+    lines.append(f"exit_code={report.exit_code}")
     return "\n".join(lines)

@@ -23,6 +23,8 @@ All captures and isolation cases under `fixtures/` are synthetic inputs modeling
 | --- | --- | --- |
 | `port-prbs31-glued-sync-loss.txt` | `switch_ber` | Glued `||` PRBS31 rows, two `SFP test all` passes (last used), lane 1 `LINK_DOWN` printing `0.0` BER invalidated |
 | `port-fpp-400g-cr8-high-ber.txt` | `switch_ber` | 8-lane passive copper (`400G-CR8`, `RS544-2xN`, `has_dom=False`) with lane 5 (`fpp19[4]`) at `3.2e-4` BER |
+| `port-multisample-marginal-spike.txt` | `switch_ber` | 6 timestamped BER samples on `fpp12` (`800G-DR8`): lane 5 spikes to `5.05e-05` in sample 3/6 and drops to `1.96e-05` in sample 6 -> gated on peak with `ber_transient_spike=True` |
+| `switch-raw-multiport-ret7.txt` | `switch_ber` transcript | Multi-port switch transcript (`fpp11`, `fpp12`, `fpp13`, `fpp24`) with two `SFP test all` passes (final pass used), degraded EEPROM `ret=7` + multi-sample BER spike on `fpp12`, and readable-serial marginal port `fpp24` |
 
 ## `fixtures/isolation/`
 

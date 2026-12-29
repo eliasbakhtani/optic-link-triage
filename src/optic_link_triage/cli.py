@@ -9,7 +9,13 @@ from pathlib import Path
 from .engine import analyze_file, evaluate_queue
 from .isolation import IsolationCaseError, evaluate_isolation_case
 from .profiles import ProfileValidationError, load_profiles
-from .report import format_isolation_verdict, format_queue, format_verdict
+from .report import (
+    format_isolation_verdict,
+    format_queue,
+    format_transcript_report,
+    format_verdict,
+)
+from .transcript import TranscriptError, triage_switch_transcript
 
 EXIT_CONFIG_ERROR = 2
 
@@ -84,6 +90,37 @@ def _build_parser() -> argparse.ArgumentParser:
     p_iso.add_argument("case", type=Path, help="Path to isolation case JSON file.")
     p_iso.add_argument("--profiles", type=Path, default=None, help="Path to profiles.toml.")
     p_iso.add_argument(
+        "--format",
+        choices=("table", "json"),
+        default="table",
+        help="Output format.",
+    )
+
+    p_ext = sub.add_parser(
+        "extract",
+        help="Extract and triage ports from a multi-port switch console transcript.",
+    )
+    p_ext.add_argument("transcript", type=Path, help="Path to raw switch transcript file.")
+    ext_sel = p_ext.add_mutually_exclusive_group()
+    ext_sel.add_argument("--port", type=int, default=None, help="Target front-panel port number.")
+    ext_sel.add_argument("--serial", default=None, help="Target module serial number.")
+    ext_sel.add_argument(
+        "--all-failing",
+        action="store_true",
+        help="Extract and triage all failing or marginal ports.",
+    )
+    p_ext.add_argument(
+        "--neighbor-context",
+        action="store_true",
+        help="Include P-1, P, P+1 EEPROM neighbor context for each extracted port.",
+    )
+    p_ext.add_argument(
+        "--unit",
+        default=None,
+        help="Optional switch unit identifier (e.g., U04) for output indexing.",
+    )
+    p_ext.add_argument("--profiles", type=Path, default=None, help="Path to profiles.toml.")
+    p_ext.add_argument(
         "--format",
         choices=("table", "json"),
         default="table",
@@ -166,5 +203,25 @@ def main(argv: list[str] | None = None) -> int:
             return EXIT_CONFIG_ERROR
         print(format_isolation_verdict(verdict, args.format))
         return verdict.exit_code
+
+    if args.command == "extract":
+        if not args.transcript.is_file():
+            print(f"error: transcript file not found: {args.transcript}", file=sys.stderr)
+            return EXIT_CONFIG_ERROR
+        try:
+            report = triage_switch_transcript(
+                args.transcript,
+                bundle,
+                unit_id=args.unit,
+                port=args.port,
+                serial=args.serial,
+                neighbor_context=args.neighbor_context,
+                all_failing=args.all_failing,
+            )
+        except TranscriptError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return EXIT_CONFIG_ERROR
+        print(format_transcript_report(report, args.format))
+        return report.exit_code
 
     return EXIT_CONFIG_ERROR

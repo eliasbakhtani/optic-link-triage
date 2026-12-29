@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>optic-link-triage — Design Note</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #ffffff;
+      --fg: #111827;
+      --muted: #4b5563;
+      --border: #d1d5db;
+      --surface: #f8fafc;
+      --accent: #334155;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      --sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 2.5rem 1.25rem 4rem;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--sans);
+      line-height: 1.55;
+    }
+    main {
+      max-width: 920px;
+      margin: 0 auto;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 1.25rem;
+      margin-bottom: 2rem;
+    }
+    h1 {
+      margin: 0 0 0.4rem;
+      font-size: 1.65rem;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      font-family: var(--mono);
+    }
+    h2 {
+      margin: 2rem 0 0.75rem;
+      font-size: 1.05rem;
+      font-weight: 600;
+      color: var(--accent);
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 0.3rem;
+    }
+    p, li {
+      font-size: 0.96rem;
+      color: var(--fg);
+    }
+    .subtitle {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.98rem;
+    }
+    .repo-link {
+      display: inline-block;
+      margin-top: 0.75rem;
+      font-family: var(--mono);
+      font-size: 0.85rem;
+      color: var(--accent);
+      text-decoration: none;
+      border-bottom: 1px solid var(--border);
+    }
+    .repo-link:hover {
+      border-bottom-color: var(--accent);
+    }
+    pre {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 0.9rem 1rem;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      line-height: 1.45;
+      color: var(--fg);
+    }
+    code {
+      font-family: var(--mono);
+      font-size: 0.86em;
+    }
+    .diagram {
+      margin: 1rem 0 1.5rem;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      padding: 0.75rem;
+      overflow-x: auto;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 0.75rem 0 1.25rem;
+      font-size: 0.88rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 0.45rem 0.6rem;
+      border-bottom: 1px solid var(--border);
+    }
+    th {
+      color: var(--muted);
+      font-weight: 600;
+      font-family: var(--mono);
+      font-size: 0.8rem;
+    }
+    footer {
+      margin-top: 3rem;
+      padding-top: 1rem;
+      border-top: 1px solid var(--border);
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>optic-link-triage</h1>
+      <p class="subtitle">
+        Deterministic optical DOM and KP4 RS-FEC(544,514) triage for 400G/800G transceiver telemetry.
+      </p>
+      <a class="repo-link" href="https://github.com/eliasbakhtani/optic-link-triage">
+        github.com/eliasbakhtani/optic-link-triage
+      </a>
+    </header>
+
+    <section>
+      <h2>Pipeline</h2>
+      <div class="diagram">
+        <svg viewBox="0 0 860 112" width="100%" height="112" role="img" aria-label="optic-link-triage pipeline">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 8 5 L 0 9 z" fill="#475569"/>
+            </marker>
+          </defs>
+          <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#111827">
+            <rect x="10" y="22" width="146" height="64" rx="2" fill="#ffffff" stroke="#64748b" stroke-width="1.2"/>
+            <text x="83" y="47" text-anchor="middle" font-weight="600">profiles.toml</text>
+            <text x="83" y="65" text-anchor="middle" fill="#4b5563">schema v1 + SHA-256</text>
+
+            <line x1="156" y1="54" x2="184" y2="54" stroke="#475569" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+            <rect x="186" y="22" width="154" height="64" rx="2" fill="#ffffff" stroke="#64748b" stroke-width="1.2"/>
+            <text x="263" y="47" text-anchor="middle" font-weight="600">parsers.py</text>
+            <text x="263" y="65" text-anchor="middle" fill="#4b5563">ethtool / eos / mlxlink</text>
+
+            <line x1="340" y1="54" x2="368" y2="54" stroke="#475569" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+            <rect x="370" y="22" width="150" height="64" rx="2" fill="#ffffff" stroke="#64748b" stroke-width="1.2"/>
+            <text x="445" y="47" text-anchor="middle" font-weight="600">physics.py</text>
+            <text x="445" y="65" text-anchor="middle" fill="#4b5563">bank skew + KP4 math</text>
+
+            <line x1="520" y1="54" x2="548" y2="54" stroke="#475569" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+            <rect x="550" y="22" width="150" height="64" rx="2" fill="#ffffff" stroke="#64748b" stroke-width="1.2"/>
+            <text x="625" y="47" text-anchor="middle" font-weight="600">engine.py</text>
+            <text x="625" y="65" text-anchor="middle" fill="#4b5563">all detectors + merge</text>
+
+            <line x1="700" y1="54" x2="728" y2="54" stroke="#475569" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+            <rect x="730" y="22" width="120" height="64" rx="2" fill="#ffffff" stroke="#64748b" stroke-width="1.2"/>
+            <text x="790" y="47" text-anchor="middle" font-weight="600">report.py</text>
+            <text x="790" y="65" text-anchor="middle" fill="#4b5563">table / json / csv</text>
+          </g>
+        </svg>
+      </div>
+      <p>
+        Every valid port passes through all detectors without short-circuiting. Reinforcing hits in the
+        same <code>(fault_group, action)</code> merge into one verdict; incompatible fault groups emit
+        <code>ESCALATE_MULTI_FAULT_CONFLICT</code> with confidence <code>0.0</code> and exit code <code>20</code>.
+        Parse failures stop at Gate 1 with <code>ESCALATE_INCOMPLETE_TELEMETRY</code>.
+      </p>
+    </section>
+
+    <section>
+      <h2>Rack Queue Output</h2>
+      <p>Output from <code>optic-link-triage demo --format table</code> against the 9 synthetic captures in <code>fixtures/rack/</code>:</p>
+      <pre>optic-link-triage rack queue (ports=9 healthy=1 action=6 escalate=2 profiles=5d1d20ca5e27)
+------------------------------------------------------------------------------------------------------------------------------
+RANK   SCORE  STATUS          PORT                              PROFILE     ACTION                                  CONF  EXIT
+------------------------------------------------------------------------------------------------------------------------------
+   1   80.00  CRITICAL        port-04-prefec-ber-cliff-kp4      800G-DR8    ISOLATE_LINK_AND_CAPTURE_FEC_COUNTERS   0.93    10
+   2   80.00  CRITICAL        port-06-eos-multilane-crc-flaps   800G-2xFR4  ISOLATE_LINK_AND_CAPTURE_FEC_COUNTERS   0.93    10
+   3   71.25  CRITICAL        port-07-all-lane-los-trunk        800G-DR8    INSPECT_TRUNK_FIBER_OR_REMOTE_TX        0.92    10
+   4   70.00  ESCALATE_HUMAN  port-08-multi-fault-conflict      800G-DR8    ESCALATE_MULTI_FAULT_CONFLICT           0.00    20
+   5   65.00  ESCALATE_HUMAN  port-09-corrupt-eeprom            -           ESCALATE_INCOMPLETE_TELEMETRY           0.00    20
+   6   60.00  CRITICAL        port-02-dirty-mpo-lane3-skew      800G-DR8    CLEAN_OR_REPLACE_MPO_PATCH_LANE         0.90    10
+   7   60.00  CRITICAL        port-05-laser-bias-drift-sr8      800G-SR8    REPLACE_LOCAL_TRANSCEIVER               0.91    10
+   8   27.50  WARN            port-03-trunk-attenuation-400g-dr4  400G-DR4    TEST_TRUNK_AND_PATCH_PANEL_LOSS         0.88    10
+   9    0.00  PASS            port-01-healthy-800g-dr8          800G-DR8    NO_ACTION                               1.00     0
+------------------------------------------------------------------------------------------------------------------------------
+max_exit_code=20</pre>
+    </section>
+
+    <section>
+      <h2>Key Physical Constraints</h2>
+      <table>
+        <thead>
+          <tr><th>Constraint</th><th>Rule</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>LOS vs. 0.0 dBm</td>
+            <td><code>0.0000 mW</code>, <code>-inf</code>, <code>LOS</code>, and <code>&lt;= -39.9 dBm</code> normalize to <code>(-40.0, is_los=True)</code>; <code>0.0 dBm</code> (<code>1.0 mW</code>) stays active.</td>
+          </tr>
+          <tr>
+            <td><code>800G-2xFR4</code> banks</td>
+            <td>Lanes <code>1-4</code> and <code>5-8</code> are evaluated as separate 4-lane CWDM skew banks.</td>
+          </tr>
+          <tr>
+            <td>VCSEL vs. EML bias</td>
+            <td><code>400G-SR4</code>/<code>800G-SR8</code> use <code>15/18 mA</code> HW/HA; EML profiles use <code>110/125 mA</code>.</td>
+          </tr>
+          <tr>
+            <td>Zero-error BER sentinel</td>
+            <td><code>Effective Physical BER &lt;= 1e-200</code> (such as <code>15E-255</code>) maps to <code>0.0</code>.</td>
+          </tr>
+          <tr>
+            <td>KP4 RS-FEC(544,514)</td>
+            <td>Log-space binomial tail under i.i.d. assumptions (<code>8.152e-13</code> at <code>2.4e-4</code>); PAM4 1-tap DFE burst errors raise real post-FEC rates above this lower bound.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <footer>
+      Synthetic fixtures modeling public CLI output formats. MIT License, 2026 Elias Bakhtani.
+    </footer>
+  </main>
+</body>
+</html>

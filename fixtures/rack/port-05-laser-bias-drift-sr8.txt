@@ -1,0 +1,33 @@
+# link_id: port-05-laser-bias-drift-sr8
+# profile: 800G-SR8
+# flap_count: 0
+# uncorrectable_cw: 0
+	Identifier                                : 0x18 (QSFP-DD Double Density 8X Pluggable Transceiver)
+	Connector                                 : 0x0d (MPO-16)
+	Transceiver codes                         : 800GBASE-SR8
+	Module temperature                        : 43.10 degrees C / 109.58 degrees F
+	Module voltage                            : 3.3020 V
+	Laser bias current (Channel 1)            : 6.420 mA
+	Laser bias current (Channel 2)            : 6.510 mA
+	Laser bias current (Channel 3)            : 6.380 mA
+	Laser bias current (Channel 4)            : 6.490 mA
+	Laser bias current (Channel 5)            : 19.200 mA
+	Laser bias current (Channel 6)            : 6.450 mA
+	Laser bias current (Channel 7)            : 6.530 mA
+	Laser bias current (Channel 8)            : 6.410 mA
+	Laser output power (Channel 1)            : 0.7762 mW / -1.10 dBm
+	Laser output power (Channel 2)            : 0.7586 mW / -1.20 dBm
+	Laser output power (Channel 3)            : 0.7762 mW / -1.10 dBm
+	Laser output power (Channel 4)            : 0.7413 mW / -1.30 dBm
+	Laser output power (Channel 5)            : 0.1549 mW / -8.10 dBm
+	Laser output power (Channel 6)            : 0.7586 mW / -1.20 dBm
+	Laser output power (Channel 7)            : 0.7762 mW / -1.10 dBm
+	Laser output power (Channel 8)            : 0.7413 mW / -1.30 dBm
+	Receiver signal average optical power (Channel 1) : 0.6918 mW / -1.60 dBm
+	Receiver signal average optical power (Channel 2) : 0.6761 mW / -1.70 dBm
+	Receiver signal average optical power (Channel 3) : 0.6918 mW / -1.60 dBm
+	Receiver signal average optical power (Channel 4) : 0.6607 mW / -1.80 dBm
+	Receiver signal average optical power (Channel 5) : 0.6761 mW / -1.70 dBm
+	Receiver signal average optical power (Channel 6) : 0.6918 mW / -1.60 dBm
+	Receiver signal average optical power (Channel 7) : 0.6761 mW / -1.70 dBm
+	Receiver signal average optical power (Channel 8) : 0.6607 mW / -1.80 dBm

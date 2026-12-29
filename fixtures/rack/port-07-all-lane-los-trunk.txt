@@ -1,0 +1,33 @@
+# link_id: port-07-all-lane-los-trunk
+# profile: 800G-DR8
+# flap_count: 1
+# uncorrectable_cw: 0
+	Identifier                                : 0x18 (QSFP-DD Double Density 8X Pluggable Transceiver)
+	Connector                                 : 0x0d (MPO-16)
+	Transceiver codes                         : 800GBASE-DR8
+	Module temperature                        : 37.90 degrees C / 100.22 degrees F
+	Module voltage                            : 3.3050 V
+	Laser bias current (Channel 1)            : 53.800 mA
+	Laser bias current (Channel 2)            : 54.020 mA
+	Laser bias current (Channel 3)            : 53.950 mA
+	Laser bias current (Channel 4)            : 54.110 mA
+	Laser bias current (Channel 5)            : 53.760 mA
+	Laser bias current (Channel 6)            : 54.080 mA
+	Laser bias current (Channel 7)            : 53.900 mA
+	Laser bias current (Channel 8)            : 54.190 mA
+	Laser output power (Channel 1)            : 1.0715 mW / 0.30 dBm
+	Laser output power (Channel 2)            : 1.0471 mW / 0.20 dBm
+	Laser output power (Channel 3)            : 1.0715 mW / 0.30 dBm
+	Laser output power (Channel 4)            : 1.0233 mW / 0.10 dBm
+	Laser output power (Channel 5)            : 1.0471 mW / 0.20 dBm
+	Laser output power (Channel 6)            : 1.0715 mW / 0.30 dBm
+	Laser output power (Channel 7)            : 1.0233 mW / 0.10 dBm
+	Laser output power (Channel 8)            : 1.0471 mW / 0.20 dBm
+	Receiver signal average optical power (Channel 1) : 0.0000 mW / -inf dBm
+	Receiver signal average optical power (Channel 2) : 0.0000 mW / -inf dBm
+	Receiver signal average optical power (Channel 3) : 0.0000 mW / -inf dBm
+	Receiver signal average optical power (Channel 4) : 0.0000 mW / -inf dBm
+	Receiver signal average optical power (Channel 5) : 0.0000 mW / -inf dBm
+	Receiver signal average optical power (Channel 6) : 0.0000 mW / -inf dBm
+	Receiver signal average optical power (Channel 7) : 0.0000 mW / -inf dBm
+	Receiver signal average optical power (Channel 8) : 0.0000 mW / -inf dBm

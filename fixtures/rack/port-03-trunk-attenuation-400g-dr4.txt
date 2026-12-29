@@ -1,0 +1,21 @@
+# link_id: port-03-trunk-attenuation-400g-dr4
+# profile: 400G-DR4
+# flap_count: 0
+# uncorrectable_cw: 0
+	Identifier                                : 0x18 (QSFP-DD)
+	Connector                                 : 0x0c (MPO-12)
+	Transceiver codes                         : 400GBASE-DR4
+	Module temperature                        : 39.80 degrees C / 103.64 degrees F
+	Module voltage                            : 3.3040 V
+	Laser bias current (Channel 1)            : 52.400 mA
+	Laser bias current (Channel 2)            : 52.850 mA
+	Laser bias current (Channel 3)            : 52.110 mA
+	Laser bias current (Channel 4)            : 52.640 mA
+	Laser output power (Channel 1)            : 1.0471 mW / 0.20 dBm
+	Laser output power (Channel 2)            : 1.0715 mW / 0.30 dBm
+	Laser output power (Channel 3)            : 1.0233 mW / 0.10 dBm
+	Laser output power (Channel 4)            : 1.0471 mW / 0.20 dBm
+	Receiver signal average optical power (Channel 1) : 0.1380 mW / -8.60 dBm
+	Receiver signal average optical power (Channel 2) : 0.1349 mW / -8.70 dBm
+	Receiver signal average optical power (Channel 3) : 0.1288 mW / -8.90 dBm
+	Receiver signal average optical power (Channel 4) : 0.1230 mW / -9.10 dBm

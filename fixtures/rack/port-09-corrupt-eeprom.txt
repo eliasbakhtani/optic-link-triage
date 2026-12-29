@@ -1,0 +1,9 @@
+# link_id: port-09-corrupt-eeprom
+# profile: 800G-DR8
+	Identifier                                : 0x18 (QSFP-DD Double Density 8X Pluggable Transceiver)
+	Transceiver codes                         : 800GBASE-DR8
+	Module temperature                        : NaN degrees C
+	Module voltage                            : 3.3000 V
+	Laser bias current (Channel 1)            : 54.000 mA
+	Laser output power (Channel 1)            : 1.0471 mW / 0.20 dBm
+	Receiver signal average optical power (Channel 1) : 0.7244 mW / -1.40 dBm

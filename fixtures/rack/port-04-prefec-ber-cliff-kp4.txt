@@ -1,0 +1,16 @@
+# link_id: port-04-prefec-ber-cliff-kp4
+# profile: 800G-DR8
+State                          : Active
+Physical state                 : LinkUp
+Speed                          : 800G
+Width                          : 8x
+FEC                            : RS-FEC(544,514)
+Temperature [C]                : 44.50
+Voltage [mV]                   : 3295.00
+TX Bias Current [mA]           : 54.1, 53.8, 54.4, 53.9, 54.2, 53.7, 54.0, 54.3
+TX Power [dBm]                 : 0.30, 0.20, 0.40, 0.10, 0.30, 0.20, 0.30, 0.20
+RX Power [dBm]                 : -2.10, -2.00, -2.20, -1.90, -2.15, -2.05, -2.10, -2.25
+Raw Physical BER               : 3.1E-4
+Effective Physical BER         : 15E-255
+Effective Physical Errors      : 0
+Link Flap Count                : 0

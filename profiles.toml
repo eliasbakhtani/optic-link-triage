@@ -1,0 +1,130 @@
+# Optical transceiver DOM and KP4 RS-FEC(544,514) threshold profiles.
+# All optical power thresholds are per lane in dBm; bias thresholds are in mA.
+# Module-embedded DOM thresholds parsed from transceiver output override these defaults.
+
+schema_version = 1
+
+[env_defaults]
+temp_low_alarm_c = 0.0
+temp_low_warn_c = 5.0
+temp_high_warn_c = 70.0
+temp_high_alarm_c = 75.0
+vcc_low_alarm_v = 3.05
+vcc_low_warn_v = 3.135
+vcc_high_warn_v = 3.465
+vcc_high_alarm_v = 3.55
+
+[fec_policy]
+# IEEE 802.3 RS-FEC(544,514) / KP4 thresholds
+pre_fec_ber_warn = 1.0e-5
+pre_fec_ber_critical = 1.0e-4
+pre_fec_ber_cliff = 2.4e-4
+flap_threshold = 3
+lane_skew_db_threshold = 3.0
+uniform_spread_max_db = 2.5
+sibling_nominal_spread_db = 2.0
+sibling_nominal_fraction = 0.75
+bias_drift_ratio = 1.25
+tx_drop_from_median_db = 2.0
+los_dbm_threshold = -39.9
+
+[profiles."400G-DR4"]
+lane_count = 4
+bank_size = 4
+wavelength_nm = 1310
+fiber_type = "SMF"
+laser_tech = "eml"
+rx_low_alarm_dbm = -9.9
+rx_low_warn_dbm = -6.9
+rx_high_warn_dbm = 4.0
+rx_high_alarm_dbm = 4.5
+rx_damage_dbm = 5.0
+tx_low_alarm_dbm = -5.9
+tx_low_warn_dbm = -3.9
+tx_high_warn_dbm = 4.0
+tx_high_alarm_dbm = 4.5
+bias_low_alarm_ma = 15.0
+bias_low_warn_ma = 25.0
+bias_high_warn_ma = 110.0
+bias_high_alarm_ma = 125.0
+
+[profiles."800G-DR8"]
+lane_count = 8
+bank_size = 8
+wavelength_nm = 1310
+fiber_type = "SMF"
+laser_tech = "eml"
+rx_low_alarm_dbm = -9.9
+rx_low_warn_dbm = -6.9
+rx_high_warn_dbm = 4.0
+rx_high_alarm_dbm = 4.5
+rx_damage_dbm = 5.0
+tx_low_alarm_dbm = -5.9
+tx_low_warn_dbm = -3.9
+tx_high_warn_dbm = 4.0
+tx_high_alarm_dbm = 4.5
+bias_low_alarm_ma = 15.0
+bias_low_warn_ma = 25.0
+bias_high_warn_ma = 110.0
+bias_high_alarm_ma = 125.0
+
+[profiles."400G-SR4"]
+lane_count = 4
+bank_size = 4
+wavelength_nm = 850
+fiber_type = "MMF"
+laser_tech = "vcsel"
+rx_low_alarm_dbm = -10.4
+rx_low_warn_dbm = -7.4
+rx_high_warn_dbm = 4.0
+rx_high_alarm_dbm = 4.5
+rx_damage_dbm = 5.0
+tx_low_alarm_dbm = -7.6
+tx_low_warn_dbm = -5.6
+tx_high_warn_dbm = 4.0
+tx_high_alarm_dbm = 4.5
+bias_low_alarm_ma = 1.0
+bias_low_warn_ma = 2.0
+bias_high_warn_ma = 15.0
+bias_high_alarm_ma = 18.0
+
+[profiles."800G-SR8"]
+lane_count = 8
+bank_size = 8
+wavelength_nm = 850
+fiber_type = "MMF"
+laser_tech = "vcsel"
+rx_low_alarm_dbm = -10.4
+rx_low_warn_dbm = -7.4
+rx_high_warn_dbm = 4.0
+rx_high_alarm_dbm = 4.5
+rx_damage_dbm = 5.0
+tx_low_alarm_dbm = -7.6
+tx_low_warn_dbm = -5.6
+tx_high_warn_dbm = 4.0
+tx_high_alarm_dbm = 4.5
+bias_low_alarm_ma = 1.0
+bias_low_warn_ma = 2.0
+bias_high_warn_ma = 15.0
+bias_high_alarm_ma = 18.0
+
+[profiles."800G-2xFR4"]
+# Two independent 4-lane CWDM banks (lanes 1-4 and 5-8 evaluated separately for skew).
+lane_count = 8
+bank_size = 4
+wavelength_nm = 1310
+fiber_type = "SMF"
+laser_tech = "eml"
+rx_low_alarm_dbm = -11.2
+rx_low_warn_dbm = -8.2
+rx_high_warn_dbm = 4.4
+rx_high_alarm_dbm = 4.9
+rx_damage_dbm = 5.4
+tx_low_alarm_dbm = -6.2
+tx_low_warn_dbm = -4.2
+tx_high_warn_dbm = 4.4
+tx_high_alarm_dbm = 4.9
+bias_low_alarm_ma = 15.0
+bias_low_warn_ma = 25.0
+bias_high_warn_ma = 110.0
+bias_high_alarm_ma = 125.0

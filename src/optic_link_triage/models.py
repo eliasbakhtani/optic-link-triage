@@ -111,6 +111,8 @@ class FECMetrics:
     tx_errors: int | None = None
     flap_count: int | None = None
     fec_type: str | None = None
+    per_lane_pre_fec_ber: tuple[float | None, ...] = ()
+    sync_lost_lanes: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,8 +122,8 @@ class PortTelemetry:
     link_id: str
     parser_format: str
     profile_name: str
-    temperature_c: float
-    voltage_v: float
+    temperature_c: float | None
+    voltage_v: float | None
     lanes: tuple[LaneDOM, ...]
     fec: FECMetrics
     link_state: str = "UP"
@@ -130,6 +132,12 @@ class PortTelemetry:
     overrides: ThresholdOverrides | None = None
     flags: tuple[str, ...] = ()
     parse_warnings: tuple[str, ...] = ()
+    media_type: str = "OPTICAL"
+    module_serial: str | None = None
+    pf_index: int | None = None
+    has_dom: bool = True
+    thermal_drift_c_delta: float | None = None
+    max_bias_delta_ma: float | None = None
 
 
 @dataclass(frozen=True, slots=True)

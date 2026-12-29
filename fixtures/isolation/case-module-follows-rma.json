@@ -1,0 +1,42 @@
+{
+  "case_id": "case-module-follows-rma",
+  "media_type": "OPTICAL",
+  "suspect_module_sn": "SN-OPTIC-X001",
+  "control_module_sn": "SN-OPTIC-Y002",
+  "port_a": "leaf01:Ethernet1/1",
+  "port_b": "leaf01:Ethernet1/2",
+  "stages": {
+    "t0": {
+      "capture": "../rack/port-05-laser-bias-drift-sr8.txt",
+      "module_sn": "SN-OPTIC-X001",
+      "port": "leaf01:Ethernet1/1",
+      "load_state": "traffic_hot"
+    },
+    "t1": {
+      "capture": "../rack/port-05-laser-bias-drift-sr8.txt",
+      "module_sn": "SN-OPTIC-X001",
+      "port": "leaf01:Ethernet1/1",
+      "load_state": "traffic_hot",
+      "cleaned": true,
+      "reseated": true
+    },
+    "control": {
+      "capture": "../rack/port-01-healthy-800g-dr8.txt",
+      "module_sn": "SN-OPTIC-Y002",
+      "port": "leaf01:Ethernet1/2",
+      "load_state": "traffic_hot"
+    },
+    "t2a": {
+      "capture": "../rack/port-01-healthy-800g-dr8.txt",
+      "module_sn": "SN-OPTIC-Y002",
+      "port": "leaf01:Ethernet1/1",
+      "load_state": "traffic_hot"
+    },
+    "t2b": {
+      "capture": "../rack/port-05-laser-bias-drift-sr8.txt",
+      "module_sn": "SN-OPTIC-X001",
+      "port": "leaf01:Ethernet1/2",
+      "load_state": "traffic_hot"
+    }
+  }
+}

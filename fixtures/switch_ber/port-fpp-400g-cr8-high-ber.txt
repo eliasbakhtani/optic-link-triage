@@ -1,0 +1,15 @@
+# link_id: port-fpp-400g-cr8-high-ber
+fpp19( 44)  up  8  400G  400G-CR8  RS544-2xN
+Vendor        : GenericCopper
+Part Number   : DAC-400G-CR8-2M
+Serial Number : SN-DAC-400G-0019
+Medium Type   : Passive Copper (CR8)
+Temperature   : 0.0 C
+fpp19[0] : 1.1e-8
+fpp19[1] : 2.3e-8
+fpp19[2] : 1.5e-8
+fpp19[3] : 1.9e-8
+fpp19[4] : 3.2e-4
+fpp19[5] : 2.1e-8
+fpp19[6] : 1.4e-8
+fpp19[7] : 1.8e-8

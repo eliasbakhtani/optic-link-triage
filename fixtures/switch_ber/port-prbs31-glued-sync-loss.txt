@@ -1,0 +1,16 @@
+# link_id: port-prbs31-glued-sync-loss
+# profile: 800G-DR8
+SFP test all
+Port 27: Vendor: GenericOptics  Part Number: OSFP-800G-DR8  Serial Number: N/A  Medium Type: Optical  Temp: 41.0 C
+SFP test all
+Port 27: Vendor: GenericOptics  Part Number: OSFP-800G-DR8  Serial Number: SN-PRBS-800G-0027  Medium Type: Optical  Temp: 44.2 C
+------------------------------------------------------------------------------------------
+| Port : Lane : SerDes : Gen : Pattern : ErrCnt : Sync Status : BER : Result |
+------------------------------------------------------------------------------------------
+| 27 : 0 : ISG11 : 5 : PRBS31 : 0 : LINK_DOWN : 0.0 : FAIL || 27 : 1 : ISG11 : 5 : PRBS31 : 0 : LOCKED : 1.4e-8 : PASS |
+| 27 : 2 : ISG11 : 5 : PRBS31 : 0 : LOCKED : 2.1e-8 : PASS || 27 : 3 : ISG11 : 5 : PRBS31 : 0 : LOCKED : 1.8e-8 : PASS |
+| 27 : 4 : ISG11 : 5 : PRBS31 : 0 : LOCKED : 1.5e-8 : PASS |
+| 27 : 5 : ISG11 : 5 : PRBS31 : 0 : LOCKED : 2.3e-8 : PASS |
+| 27 : 6 : ISG11 : 5 : PRBS31 : 0 : LOCKED : 1.2e-8 : PASS |
+| 27 : 7 : ISG11 : 5 : PRBS31 : 0 : LOCKED : 1.9e-8 : PASS |
+------------------------------------------------------------------------------------------

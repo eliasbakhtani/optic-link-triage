@@ -83,6 +83,55 @@ class CLITests(unittest.TestCase):
         self.assertEqual(rows[0]["rank"], "1")
         self.assertIn("parse_warnings", rows[0])
 
+    def test_analyze_switch_ber_and_isolate_subcommand(self) -> None:
+        sw_dir = ROOT / "fixtures" / "switch_ber"
+        rc_prbs, out_prbs, _ = _run_cli(
+            [
+                "analyze",
+                str(sw_dir / "port-prbs31-glued-sync-loss.txt"),
+                "--parser",
+                "switch_ber",
+                "--format",
+                "json",
+            ]
+        )
+        self.assertEqual(rc_prbs, 10)
+        prbs_data = json.loads(out_prbs)
+        self.assertEqual(prbs_data["parser_format"], "switch_ber")
+        self.assertEqual(prbs_data["action"], "ISOLATE_LINK_AND_CAPTURE_FEC_COUNTERS")
+        self.assertIn("multiple_sfp_passes_used_last", prbs_data["parse_warnings"])
+
+        rc_fpp, out_fpp, _ = _run_cli(
+            ["analyze", str(sw_dir / "port-fpp-400g-cr8-high-ber.txt"), "--format", "table"]
+        )
+        self.assertEqual(rc_fpp, 10)
+        self.assertIn("ISOLATE_LINK_AND_CAPTURE_FEC_COUNTERS", out_fpp)
+
+        iso_dir = ROOT / "fixtures" / "isolation"
+        rc_rma, out_rma, _ = _run_cli(
+            ["isolate", str(iso_dir / "case-module-follows-rma.json"), "--format", "json"]
+        )
+        self.assertEqual(rc_rma, 10)
+        rma_data = json.loads(out_rma)
+        self.assertEqual(rma_data["verdict"], "FAULT_FOLLOWED_MODULE_RMA_OPTIC")
+        self.assertTrue(rma_data["rma_recommended"])
+
+        rc_port, out_port, _ = _run_cli(
+            ["isolate", str(iso_dir / "case-port-stays-no-rma.json"), "--format", "table"]
+        )
+        self.assertEqual(rc_port, 10)
+        self.assertIn("FAULT_STAYED_ON_PORT_OR_TRUNK", out_port)
+
+        rc_inc, out_inc, _ = _run_cli(
+            ["isolate", str(iso_dir / "case-incomplete-needs-control.json"), "--format", "table"]
+        )
+        self.assertEqual(rc_inc, 20)
+        self.assertIn("INDETERMINATE_NEEDS_PHYSICAL_STEP", out_inc)
+
+        rc_miss, _, err_miss = _run_cli(["isolate", str(iso_dir / "missing.json")])
+        self.assertEqual(rc_miss, 2)
+        self.assertIn("error:", err_miss)
+
 
 if __name__ == "__main__":
     unittest.main()

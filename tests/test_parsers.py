@@ -11,6 +11,7 @@ from optic_link_triage.parsers import (
     LOS_DBM,
     MAX_INPUT_BYTES,
     TelemetryParseError,
+    _normalize_console_capture,
     parse_optical_power,
     parse_telemetry_file,
     parse_telemetry_text,
@@ -380,6 +381,123 @@ Et1/1/1
             with self.assertRaises(TelemetryParseError) as ctx:
                 parse_telemetry_file(cap_path, self.bundle, baseline_path=base_path)
             self.assertEqual(ctx.exception.reason_code, "baseline_invalid_encoding")
+
+    def test_switch_ber_prbs31_glued_sync_loss_and_multiple_sfp_passes(self) -> None:
+        fixture = ROOT / "fixtures" / "switch_ber" / "port-prbs31-glued-sync-loss.txt"
+        tel = parse_telemetry_file(fixture, self.bundle)
+        self.assertEqual(tel.parser_format, "switch_ber")
+        self.assertEqual(tel.profile_name, "800G-DR8")
+        self.assertEqual(tel.media_type, "OPTICAL")
+        self.assertFalse(tel.has_dom)
+        self.assertEqual(tel.lanes, ())
+        self.assertEqual(tel.module_serial, "SN-PRBS-800G-0027")
+        self.assertAlmostEqual(tel.temperature_c or 0.0, 44.2, places=3)
+        self.assertIsNone(tel.voltage_v)
+        self.assertIn("multiple_sfp_passes_used_last", tel.parse_warnings)
+        self.assertNotIn("missing_or_invalid_module_serial", tel.parse_warnings)
+        self.assertEqual(len(tel.fec.per_lane_pre_fec_ber), 8)
+        self.assertIsNone(tel.fec.per_lane_pre_fec_ber[0])
+        self.assertEqual(tel.fec.sync_lost_lanes, (1,))
+        self.assertAlmostEqual(tel.fec.raw_pre_fec_ber or 0.0, 2.3e-8, places=12)
+
+    def test_switch_ber_fpp_dac_and_invalid_serial_handling(self) -> None:
+        fixture = ROOT / "fixtures" / "switch_ber" / "port-fpp-400g-cr8-high-ber.txt"
+        tel = parse_telemetry_file(fixture, self.bundle)
+        self.assertEqual(tel.parser_format, "switch_ber")
+        self.assertEqual(tel.profile_name, "800G-DR8")
+        self.assertEqual(tel.media_type, "DAC")
+        self.assertFalse(tel.has_dom)
+        self.assertIsNone(tel.temperature_c)
+        self.assertIsNone(tel.voltage_v)
+        self.assertEqual(tel.module_serial, "SN-DAC-400G-0019")
+        self.assertEqual(tel.fec.fec_type, "RS544-2xN")
+        self.assertEqual(tel.fec.sync_lost_lanes, ())
+        self.assertAlmostEqual(tel.fec.raw_pre_fec_ber or 0.0, 3.2e-4, places=10)
+
+        glued_invalid_sn = (
+            "fpp2( 10)  up  4  400G  400G-CR4  RS544\r\n"
+            "Vendor: Generic  Serial Number: Not Present  Port 2: Copper"
+            "--------fpp2[0] : 1.0e-9fpp2[1] : 2.0e-9 fpp2[2] : 3.0e-9fpp2[3] : 4.0e-9"
+        )
+        norm = _normalize_console_capture(glued_invalid_sn)
+        self.assertIn("\nfpp2[1] : 2.0e-9", norm)
+        tel2 = parse_telemetry_text(glued_invalid_sn, self.bundle, link_id="fpp2-glued")
+        self.assertEqual(tel2.profile_name, "400G-DR4")
+        self.assertIsNone(tel2.module_serial)
+        self.assertIn("missing_or_invalid_module_serial", tel2.parse_warnings)
+        self.assertEqual(len(tel2.fec.per_lane_pre_fec_ber), 4)
+
+    def test_mlxlink_raw_ber_floor_sentinel_and_secondary_pf_no_dom(self) -> None:
+        raw_sentinel = """
+# profile: 400G-DR4
+State                          : Active
+Width                          : 4x
+Module Serial Number           : SN-DUAL-PF-01
+PF Index                       : 0
+Temperature [C]                : 41.0
+Voltage [mV]                   : 3300.0
+TX Bias Current [mA]           : 50.0, 50.1, 49.9, 50.2
+TX Power [dBm]                 : 0.2, 0.3, 0.1, 0.2
+RX Power [dBm]                 : -1.5, -1.6, -1.4, -1.5
+Raw Physical BER               : 15E-255
+Effective Physical BER         : 15E-255
+Effective Physical Errors      : 0
+"""
+        tel0 = parse_telemetry_text(raw_sentinel, self.bundle, link_id="pf0")
+        self.assertIsNone(tel0.fec.raw_pre_fec_ber)
+        self.assertEqual(tel0.fec.effective_ber, 0.0)
+        self.assertEqual(tel0.module_serial, "SN-DUAL-PF-01")
+        self.assertEqual(tel0.pf_index, 0)
+        self.assertTrue(tel0.has_dom)
+        self.assertIn("raw_ber_floor_sentinel_excluded", tel0.parse_warnings)
+
+        pf1_no_dom = """
+# profile: 400G-DR4
+State                          : Active
+Module Serial Number           : SN-DUAL-PF-01
+PF Index                       : 1
+Raw Physical BER               : 2.5E-7
+Effective Physical BER         : 15E-255
+Effective Physical Errors      : 0
+"""
+        tel1 = parse_telemetry_text(pf1_no_dom, self.bundle, link_id="pf1")
+        self.assertEqual(tel1.pf_index, 1)
+        self.assertEqual(tel1.module_serial, "SN-DUAL-PF-01")
+        self.assertFalse(tel1.has_dom)
+        self.assertEqual(tel1.lanes, ())
+        self.assertIsNone(tel1.temperature_c)
+        self.assertIsNone(tel1.voltage_v)
+
+    def test_baseline_thermal_and_bias_drift_warnings(self) -> None:
+        capture = """
+# profile: 400G-DR4
+Et1/1/1
+  Temperature: 52.0 C
+  Voltage: 3.30 V
+  Ch  Bias(mA)  TX Power(dBm)  RX Power(dBm)
+  1   64.5      0.20           -1.50
+  2   52.2      0.10           -1.60
+  3   51.9      0.30           -1.40
+  4   52.1      0.20           -1.55
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            cap_path = Path(tmp) / "eos.txt"
+            base_path = Path(tmp) / "cold_base.json"
+            cap_path.write_text(capture, encoding="utf-8")
+            base_path.write_text(
+                json.dumps(
+                    {
+                        "temperature_c": 32.0,
+                        "lane_bias_ma": [50.0, 50.0, 50.0, 50.0],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            tel = parse_telemetry_file(cap_path, self.bundle, baseline_path=base_path)
+            self.assertAlmostEqual(tel.thermal_drift_c_delta or 0.0, 20.0, places=4)
+            self.assertAlmostEqual(tel.max_bias_delta_ma or 0.0, 14.5, places=4)
+            self.assertIn("high_thermal_delta_from_cold_baseline", tel.parse_warnings)
+            self.assertIn("high_bias_drift_from_cold_baseline", tel.parse_warnings)
 
 
 if __name__ == "__main__":

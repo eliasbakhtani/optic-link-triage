@@ -1,0 +1,21 @@
+{
+  "case_id": "case-incomplete-needs-control",
+  "media_type": "OPTICAL",
+  "suspect_module_sn": "SN-OPTIC-X201",
+  "port_a": "leaf01:Ethernet1/5",
+  "stages": {
+    "t0": {
+      "capture": "../rack/port-05-laser-bias-drift-sr8.txt",
+      "module_sn": "SN-OPTIC-X201",
+      "port": "leaf01:Ethernet1/5",
+      "load_state": "prbs_soak"
+    },
+    "t1": {
+      "capture": "../rack/port-05-laser-bias-drift-sr8.txt",
+      "module_sn": "SN-OPTIC-X201",
+      "port": "leaf01:Ethernet1/5",
+      "load_state": "prbs_soak",
+      "cleaned": true
+    }
+  }
+}

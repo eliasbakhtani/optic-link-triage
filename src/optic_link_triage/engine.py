@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from pathlib import Path
 
 from .models import (
@@ -72,7 +73,7 @@ def _compute_priority_score(
         esc_bonus = 5.0 if status == "ESCALATE_HUMAN" else 0.0
         return (min(100.0, max(0.0, round(base + esc_bonus, 2))), False, 0)
 
-    all_los = all(lm.is_los for lm in physics.lane_margins)
+    all_los = bool(physics.lane_margins) and all(lm.is_los for lm in physics.lane_margins)
     is_link_down = all_los or (telemetry.link_state.upper() in _DOWN_STATES)
     ucw_delta = _uncorrectable_delta(telemetry)
 
@@ -89,6 +90,8 @@ def _compute_priority_score(
     if ucw_delta > 0 or eff_err > 0 or mac_err > 0:
         total_err = ucw_delta + eff_err + mac_err
         fec_penalty += min(15.0, 10.0 + min(5.0, math.log10(1 + total_err) * 2.5))
+    if fec.sync_lost_lanes:
+        fec_penalty += 20.0
     if raw_ber is not None:
         if raw_ber >= policy.pre_fec_ber_cliff:
             fec_penalty += 20.0
@@ -101,7 +104,7 @@ def _compute_priority_score(
     any_los = any(lm.is_los for lm in physics.lane_margins)
     if is_link_down:
         los_or_down_penalty = 10.0
-    elif any_los:
+    elif any_los or fec.sync_lost_lanes:
         los_or_down_penalty = 5.0
     else:
         los_or_down_penalty = 0.0
@@ -109,7 +112,8 @@ def _compute_priority_score(
     flaps = fec.flap_count or 0
     flap_penalty = min(5.0, float(flaps) * 1.25)
 
-    blast_radius = min(5.0, 5.0 * (len(telemetry.lanes) / 8.0))
+    lane_count = len(telemetry.lanes) or len(fec.per_lane_pre_fec_ber)
+    blast_radius = min(5.0, 5.0 * (lane_count / 8.0))
     esc_bonus = 5.0 if status == "ESCALATE_HUMAN" else 0.0
 
     score = base + fec_penalty + los_or_down_penalty + flap_penalty + blast_radius + esc_bonus
@@ -126,270 +130,286 @@ def _run_detectors(
     margins = physics.lane_margins
     matches: list[DetectorMatch] = []
 
-    temp_nominal = env_bands.temp_c.low_warn < telemetry.temperature_c < env_bands.temp_c.high_warn
-    vcc_nominal = env_bands.vcc_v.low_warn < telemetry.voltage_v < env_bands.vcc_v.high_warn
-    env_nominal = temp_nominal and vcc_nominal
-    local_tx_nominal = all(
-        (not lm.tx_below_lw) and (not lm.bias_high_warn) and (not lm.bias_low) for lm in margins
+    temp_nominal = (
+        True
+        if telemetry.temperature_c is None
+        else env_bands.temp_c.low_warn < telemetry.temperature_c < env_bands.temp_c.high_warn
     )
+    vcc_nominal = (
+        True
+        if telemetry.voltage_v is None
+        else env_bands.vcc_v.low_warn < telemetry.voltage_v < env_bands.vcc_v.high_warn
+    )
+    env_nominal = temp_nominal and vcc_nominal
+    degraded_laser_lanes: list[int] = []
 
-    all_rx_los = all(lm.is_los for lm in margins)
-    all_tx_dark = all(lm.tx_below_la and lm.bias_low for lm in margins)
-    covered_rx_banks: set[int] = set()
-
-    # 1. All-lane Rx LOS (trunk fiber / remote Tx vs local Tx disabled/unseated).
-    if all_rx_los:
-        covered_rx_banks.update(b.bank_index for b in physics.banks)
-        if all_tx_dark:
-            matches.append(
-                DetectorMatch(
-                    detector="all_lane_los_local_tx_down",
-                    fault_group="local_tx_disabled",
-                    action="CHECK_TX_ENABLE_AND_RESEAT_MODULE",
-                    severity="CRITICAL",
-                    confidence=0.90,
-                    evidence=(
-                        f"all {len(margins)} Rx lanes at LOS (-40.0 dBm floor)",
-                        "all local Tx lanes below low alarm with low bias current",
-                    ),
-                )
-            )
-        else:
-            conf = 0.92 if local_tx_nominal else 0.75
-            matches.append(
-                DetectorMatch(
-                    detector="all_lane_los_trunk",
-                    fault_group="trunk_los",
-                    action="INSPECT_TRUNK_FIBER_OR_REMOTE_TX",
-                    severity="CRITICAL",
-                    confidence=conf,
-                    evidence=(
-                        f"all {len(margins)} Rx lanes at LOS (-40.0 dBm floor)",
-                        (
-                            "local Tx power and bias nominal across all lanes"
-                            if local_tx_nominal
-                            else "local Tx or bias not fully nominal; review alongside laser checks"
-                        ),
-                    ),
-                )
-            )
-
-    # 2. Rx overdrive safety check and high-power warning/alarm.
-    if physics.overdrive_lanes:
-        lane_list = ",".join(str(x) for x in physics.overdrive_lanes)
-        profile = bundle.profiles[telemetry.profile_name]
-        matches.append(
-            DetectorMatch(
-                detector="rx_overdrive_damage_risk",
-                fault_group="rx_overdrive",
-                action="ATTENUATE_OR_DISCONNECT_RX_IMMEDIATELY",
-                severity="CRITICAL",
-                confidence=0.96,
-                evidence=(
-                    f"Rx power exceeds damage limit ({profile.rx_damage_dbm:+.1f} dBm) "
-                    f"on lane(s) {lane_list}",
-                ),
-                annotations=(("rx_overdrive_damage_risk", True),),
-            )
+    if telemetry.has_dom and margins:
+        local_tx_nominal = all(
+            (not lm.tx_below_lw) and (not lm.bias_high_warn) and (not lm.bias_low)
+            for lm in margins
         )
-    else:
-        high_rx_lanes = [lm for lm in margins if lm.rx_above_hw or lm.rx_above_ha]
-        if high_rx_lanes:
-            any_ha = any(lm.rx_above_ha for lm in high_rx_lanes)
-            lane_list = ",".join(str(lm.lane) for lm in high_rx_lanes)
-            matches.append(
-                DetectorMatch(
-                    detector="rx_high_power_alarm" if any_ha else "rx_high_power_warn",
-                    fault_group="rx_high_power",
-                    action="CHECK_OPTICAL_POWER_AND_ATTENUATION",
-                    severity="CRITICAL" if any_ha else "WARN",
-                    confidence=0.88 if any_ha else 0.80,
-                    evidence=(
-                        f"Rx power above high {'alarm' if any_ha else 'warning'} "
-                        f"on lane(s) {lane_list}",
-                    ),
-                )
-            )
 
-    # 3 & 4. Per-bank optical fiber fault detectors (isolated banks for 800G-2xFR4).
-    margins_by_bank: dict[int, list] = {}
-    for lm in margins:
-        margins_by_bank.setdefault(lm.bank_index, []).append(lm)
+        all_rx_los = all(lm.is_los for lm in margins)
+        all_tx_dark = all(lm.tx_below_la and lm.bias_low for lm in margins)
+        covered_rx_banks: set[int] = set()
 
-    for bank in physics.banks:
-        b_margins = margins_by_bank[bank.bank_index]
-        if bank.rx_skew_db is None or bank.rx_spread_db is None:
-            continue
-
-        # 3. Single / subset lane dirty MPO fault.
-        if bank.rx_skew_db > policy.lane_skew_db_threshold and bank.below_lw_lanes:
-            nominal_siblings = [lm for lm in b_margins if not lm.rx_below_lw]
-            sib_fraction = len(nominal_siblings) / len(b_margins)
-            sib_rx = [lm.rx_dbm for lm in nominal_siblings]
-            sib_spread = (max(sib_rx) - min(sib_rx)) if sib_rx else float("inf")
-            if sib_fraction >= policy.sibling_nominal_fraction and (
-                sib_spread <= policy.sibling_nominal_spread_db
-            ):
-                covered_rx_banks.add(bank.bank_index)
-                edge_cluster = _has_adjacent_pair(bank.below_lw_lanes)
-                any_la_or_los = any(
-                    lm.rx_below_la or lm.is_los
-                    for lm in b_margins
-                    if lm.lane in bank.below_lw_lanes
-                )
-                lane_str = ",".join(str(x) for x in bank.below_lw_lanes)
-                conf = 0.90 if (env_nominal and local_tx_nominal) else 0.70
+        # 1. All-lane Rx LOS (trunk fiber / remote Tx vs local Tx disabled/unseated).
+        if all_rx_los:
+            covered_rx_banks.update(b.bank_index for b in physics.banks)
+            if all_tx_dark:
                 matches.append(
                     DetectorMatch(
-                        detector="single_lane_fiber_fault",
-                        fault_group="single_lane_fiber_fault",
-                        action="CLEAN_OR_REPLACE_MPO_PATCH_LANE",
-                        severity="CRITICAL" if any_la_or_los else "WARN",
+                        detector="all_lane_los_local_tx_down",
+                        fault_group="local_tx_disabled",
+                        action="CHECK_TX_ENABLE_AND_RESEAT_MODULE",
+                        severity="CRITICAL",
+                        confidence=0.90,
+                        evidence=(
+                            f"all {len(margins)} Rx lanes at LOS (-40.0 dBm floor)",
+                            "all local Tx lanes below low alarm with low bias current",
+                        ),
+                    )
+                )
+            else:
+                conf = 0.92 if local_tx_nominal else 0.75
+                matches.append(
+                    DetectorMatch(
+                        detector="all_lane_los_trunk",
+                        fault_group="trunk_los",
+                        action="INSPECT_TRUNK_FIBER_OR_REMOTE_TX",
+                        severity="CRITICAL",
                         confidence=conf,
                         evidence=(
-                            f"bank {bank.bank_index} (lanes {bank.lanes[0]}-{bank.lanes[-1]}) "
-                            f"Rx skew {bank.rx_skew_db:.2f} dB > "
-                            f"{policy.lane_skew_db_threshold:.1f} dB",
-                            f"affected lane(s) {lane_str}; "
-                            f"{len(nominal_siblings)}/{len(b_margins)} "
-                            f"siblings within {sib_spread:.2f} dB",
+                            f"all {len(margins)} Rx lanes at LOS (-40.0 dBm floor)",
+                            (
+                                "local Tx power and bias nominal across all lanes"
+                                if local_tx_nominal
+                                else (
+                                    "local Tx or bias not fully nominal; "
+                                    "review alongside laser checks"
+                                )
+                            ),
                         ),
-                        annotations=(("mpo_edge_cluster", edge_cluster),),
                     )
                 )
 
-        # 4. Uniform trunk / patch-panel attenuation.
-        if len(bank.below_lw_lanes) == len(b_margins) and (
-            bank.rx_spread_db <= policy.uniform_spread_max_db
-        ):
-            covered_rx_banks.add(bank.bank_index)
-            any_la = any(lm.rx_below_la for lm in b_margins)
-            conf = 0.88 if (env_nominal and local_tx_nominal) else 0.68
+        # 2. Rx overdrive safety check and high-power warning/alarm.
+        if physics.overdrive_lanes:
+            lane_list = ",".join(str(x) for x in physics.overdrive_lanes)
+            profile = bundle.profiles[telemetry.profile_name]
             matches.append(
                 DetectorMatch(
-                    detector="uniform_path_attenuation",
-                    fault_group="uniform_path_attenuation",
-                    action="TEST_TRUNK_AND_PATCH_PANEL_LOSS",
-                    severity="CRITICAL" if any_la else "WARN",
-                    confidence=conf,
+                    detector="rx_overdrive_damage_risk",
+                    fault_group="rx_overdrive",
+                    action="ATTENUATE_OR_DISCONNECT_RX_IMMEDIATELY",
+                    severity="CRITICAL",
+                    confidence=0.96,
                     evidence=(
-                        f"bank {bank.bank_index} (lanes {bank.lanes[0]}-{bank.lanes[-1]}) "
-                        f"all lanes below low warn "
-                        f"({bank.min_rx_dbm:.2f}..{bank.max_rx_dbm:.2f} dBm)",
-                        f"uniform bank spread {bank.rx_spread_db:.2f} dB <= "
-                        f"{policy.uniform_spread_max_db:.1f} dB",
+                        f"Rx power exceeds damage limit ({profile.rx_damage_dbm:+.1f} dBm) "
+                        f"on lane(s) {lane_list}",
                     ),
+                    annotations=(("rx_overdrive_damage_risk", True),),
                 )
             )
+        else:
+            high_rx_lanes = [lm for lm in margins if lm.rx_above_hw or lm.rx_above_ha]
+            if high_rx_lanes:
+                any_ha = any(lm.rx_above_ha for lm in high_rx_lanes)
+                lane_list = ",".join(str(lm.lane) for lm in high_rx_lanes)
+                matches.append(
+                    DetectorMatch(
+                        detector="rx_high_power_alarm" if any_ha else "rx_high_power_warn",
+                        fault_group="rx_high_power",
+                        action="CHECK_OPTICAL_POWER_AND_ATTENUATION",
+                        severity="CRITICAL" if any_ha else "WARN",
+                        confidence=0.88 if any_ha else 0.80,
+                        evidence=(
+                            f"Rx power above high {'alarm' if any_ha else 'warning'} "
+                            f"on lane(s) {lane_list}",
+                        ),
+                    )
+                )
 
-    # 4b. Fallback for partial-bank or skewed multi-lane Rx degradation (no silent PASS dead zone).
-    for bank in physics.banks:
-        if bank.bank_index in covered_rx_banks:
-            continue
-        b_margins = margins_by_bank[bank.bank_index]
-        low_lanes = [lm for lm in b_margins if lm.is_los or lm.rx_below_la or lm.rx_below_lw]
-        if low_lanes:
-            any_crit = any(lm.is_los or lm.rx_below_la for lm in low_lanes)
-            lane_str = ",".join(str(lm.lane) for lm in low_lanes)
-            spread_txt = (
-                f"{bank.rx_spread_db:.2f} dB" if bank.rx_spread_db is not None else "all-LOS"
-            )
+        # 3 & 4. Per-bank optical fiber fault detectors (isolated banks for 800G-2xFR4).
+        margins_by_bank: dict[int, list] = {}
+        for lm in margins:
+            margins_by_bank.setdefault(lm.bank_index, []).append(lm)
+
+        for bank in physics.banks:
+            b_margins = margins_by_bank[bank.bank_index]
+            if bank.rx_skew_db is None or bank.rx_spread_db is None:
+                continue
+
+            # 3. Single / subset lane dirty MPO fault.
+            if bank.rx_skew_db > policy.lane_skew_db_threshold and bank.below_lw_lanes:
+                nominal_siblings = [lm for lm in b_margins if not lm.rx_below_lw]
+                sib_fraction = len(nominal_siblings) / len(b_margins)
+                sib_rx = [lm.rx_dbm for lm in nominal_siblings]
+                sib_spread = (max(sib_rx) - min(sib_rx)) if sib_rx else float("inf")
+                if sib_fraction >= policy.sibling_nominal_fraction and (
+                    sib_spread <= policy.sibling_nominal_spread_db
+                ):
+                    covered_rx_banks.add(bank.bank_index)
+                    edge_cluster = _has_adjacent_pair(bank.below_lw_lanes)
+                    any_la_or_los = any(
+                        lm.rx_below_la or lm.is_los
+                        for lm in b_margins
+                        if lm.lane in bank.below_lw_lanes
+                    )
+                    lane_str = ",".join(str(x) for x in bank.below_lw_lanes)
+                    conf = 0.90 if (env_nominal and local_tx_nominal) else 0.70
+                    matches.append(
+                        DetectorMatch(
+                            detector="single_lane_fiber_fault",
+                            fault_group="single_lane_fiber_fault",
+                            action="CLEAN_OR_REPLACE_MPO_PATCH_LANE",
+                            severity="CRITICAL" if any_la_or_los else "WARN",
+                            confidence=conf,
+                            evidence=(
+                                f"bank {bank.bank_index} (lanes {bank.lanes[0]}-{bank.lanes[-1]}) "
+                                f"Rx skew {bank.rx_skew_db:.2f} dB > "
+                                f"{policy.lane_skew_db_threshold:.1f} dB",
+                                f"affected lane(s) {lane_str}; "
+                                f"{len(nominal_siblings)}/{len(b_margins)} "
+                                f"siblings within {sib_spread:.2f} dB",
+                            ),
+                            annotations=(("mpo_edge_cluster", edge_cluster),),
+                        )
+                    )
+
+            # 4. Uniform trunk / patch-panel attenuation.
+            if len(bank.below_lw_lanes) == len(b_margins) and (
+                bank.rx_spread_db <= policy.uniform_spread_max_db
+            ):
+                covered_rx_banks.add(bank.bank_index)
+                any_la = any(lm.rx_below_la for lm in b_margins)
+                conf = 0.88 if (env_nominal and local_tx_nominal) else 0.68
+                matches.append(
+                    DetectorMatch(
+                        detector="uniform_path_attenuation",
+                        fault_group="uniform_path_attenuation",
+                        action="TEST_TRUNK_AND_PATCH_PANEL_LOSS",
+                        severity="CRITICAL" if any_la else "WARN",
+                        confidence=conf,
+                        evidence=(
+                            f"bank {bank.bank_index} (lanes {bank.lanes[0]}-{bank.lanes[-1]}) "
+                            f"all lanes below low warn "
+                            f"({bank.min_rx_dbm:.2f}..{bank.max_rx_dbm:.2f} dBm)",
+                            f"uniform bank spread {bank.rx_spread_db:.2f} dB <= "
+                            f"{policy.uniform_spread_max_db:.1f} dB",
+                        ),
+                    )
+                )
+
+        # 4b. Fallback for partial-bank or skewed multi-lane Rx degradation (no silent PASS).
+        for bank in physics.banks:
+            if bank.bank_index in covered_rx_banks:
+                continue
+            b_margins = margins_by_bank[bank.bank_index]
+            low_lanes = [lm for lm in b_margins if lm.is_los or lm.rx_below_la or lm.rx_below_lw]
+            if low_lanes:
+                any_crit = any(lm.is_los or lm.rx_below_la for lm in low_lanes)
+                lane_str = ",".join(str(lm.lane) for lm in low_lanes)
+                spread_txt = (
+                    f"{bank.rx_spread_db:.2f} dB" if bank.rx_spread_db is not None else "all-LOS"
+                )
+                matches.append(
+                    DetectorMatch(
+                        detector="multi_lane_rx_degradation",
+                        fault_group="multi_lane_rx_degradation",
+                        action="INSPECT_MPO_AND_TRUNK_MULTI_LANE_LOSS",
+                        severity="CRITICAL" if any_crit else "WARN",
+                        confidence=0.80,
+                        evidence=(
+                            f"bank {bank.bank_index} (lanes {bank.lanes[0]}-{bank.lanes[-1]}) "
+                            f"{len(low_lanes)}/{len(b_margins)} lanes below Rx warn/alarm/LOS "
+                            f"(lanes {lane_str}; spread {spread_txt})",
+                        ),
+                    )
+                )
+
+        # 5. Local laser degradation (bias drift + low Tx, or standalone Tx LA / bias HA).
+        degraded_critical = False
+        for bank in physics.banks:
+            b_margins = margins_by_bank[bank.bank_index]
+            for lm in b_margins:
+                high_bias = lm.bias_high_warn or (
+                    bank.median_bias_ma > 0.0
+                    and lm.bias_ma >= policy.bias_drift_ratio * bank.median_bias_ma
+                )
+                low_tx = lm.tx_below_lw or (
+                    lm.tx_dbm <= bank.median_tx_dbm - policy.tx_drop_from_median_db
+                )
+                standalone_tx_alarm = lm.tx_below_la and not (all_rx_los and all_tx_dark)
+                standalone_bias_alarm = lm.bias_high_alarm
+                if (high_bias and low_tx) or standalone_tx_alarm or standalone_bias_alarm:
+                    degraded_laser_lanes.append(lm.lane)
+                    if lm.bias_high_alarm or lm.tx_below_la:
+                        degraded_critical = True
+
+        if degraded_laser_lanes:
+            lane_str = ",".join(str(x) for x in degraded_laser_lanes)
             matches.append(
                 DetectorMatch(
-                    detector="multi_lane_rx_degradation",
-                    fault_group="multi_lane_rx_degradation",
-                    action="INSPECT_MPO_AND_TRUNK_MULTI_LANE_LOSS",
-                    severity="CRITICAL" if any_crit else "WARN",
-                    confidence=0.80,
+                    detector="local_laser_degradation",
+                    fault_group="local_laser_degradation",
+                    action="REPLACE_LOCAL_TRANSCEIVER",
+                    severity="CRITICAL" if degraded_critical else "WARN",
+                    confidence=0.91,
                     evidence=(
-                        f"bank {bank.bank_index} (lanes {bank.lanes[0]}-{bank.lanes[-1]}) "
-                        f"{len(low_lanes)}/{len(b_margins)} lanes below Rx warn/alarm/LOS "
-                        f"(lanes {lane_str}; spread {spread_txt})",
+                        f"local laser bias/Tx anomaly on lane(s) {lane_str}",
                     ),
+                    annotations=(("requires_swap_confirmation", True),),
                 )
             )
-
-    # 5. Local laser degradation (bias drift + low Tx, or standalone Tx LA / bias HA).
-    degraded_laser_lanes: list[int] = []
-    degraded_critical = False
-    for bank in physics.banks:
-        b_margins = margins_by_bank[bank.bank_index]
-        for lm in b_margins:
-            high_bias = lm.bias_high_warn or (
-                bank.median_bias_ma > 0.0
-                and lm.bias_ma >= policy.bias_drift_ratio * bank.median_bias_ma
-            )
-            low_tx = lm.tx_below_lw or (
-                lm.tx_dbm <= bank.median_tx_dbm - policy.tx_drop_from_median_db
-            )
-            standalone_tx_alarm = lm.tx_below_la and not (all_rx_los and all_tx_dark)
-            standalone_bias_alarm = lm.bias_high_alarm
-            if (high_bias and low_tx) or standalone_tx_alarm or standalone_bias_alarm:
-                degraded_laser_lanes.append(lm.lane)
-                if lm.bias_high_alarm or lm.tx_below_la:
-                    degraded_critical = True
-
-    if degraded_laser_lanes:
-        lane_str = ",".join(str(x) for x in degraded_laser_lanes)
-        matches.append(
-            DetectorMatch(
-                detector="local_laser_degradation",
-                fault_group="local_laser_degradation",
-                action="REPLACE_LOCAL_TRANSCEIVER",
-                severity="CRITICAL" if degraded_critical else "WARN",
-                confidence=0.91,
-                evidence=(
-                    f"local laser bias/Tx anomaly on lane(s) {lane_str}",
-                ),
-            )
-        )
 
     # 6. Module thermal faults (overheat suppressed only when laser degradation fired; low temp).
-    if telemetry.temperature_c >= env_bands.temp_c.high_alarm and not degraded_laser_lanes:
-        matches.append(
-            DetectorMatch(
-                detector="module_thermal_overheat",
-                fault_group="module_thermal_overheat",
-                action="CHECK_CHASSIS_COOLING_AND_AIRFLOW",
-                severity="CRITICAL",
-                confidence=0.87,
-                evidence=(
-                    f"module temperature {telemetry.temperature_c:.2f} C >= "
-                    f"high alarm {env_bands.temp_c.high_alarm:.2f} C",
-                ),
+    if telemetry.temperature_c is not None:
+        if telemetry.temperature_c >= env_bands.temp_c.high_alarm and not degraded_laser_lanes:
+            matches.append(
+                DetectorMatch(
+                    detector="module_thermal_overheat",
+                    fault_group="module_thermal_overheat",
+                    action="CHECK_CHASSIS_COOLING_AND_AIRFLOW",
+                    severity="CRITICAL",
+                    confidence=0.87,
+                    evidence=(
+                        f"module temperature {telemetry.temperature_c:.2f} C >= "
+                        f"high alarm {env_bands.temp_c.high_alarm:.2f} C",
+                    ),
+                )
             )
-        )
-    elif telemetry.temperature_c <= env_bands.temp_c.low_alarm:
-        matches.append(
-            DetectorMatch(
-                detector="module_temp_low",
-                fault_group="module_temp_low",
-                action="CHECK_CHASSIS_AMBIENT_AND_THERMAL_CONTROL",
-                severity="CRITICAL",
-                confidence=0.87,
-                evidence=(
-                    f"module temperature {telemetry.temperature_c:.2f} C <= "
-                    f"low alarm {env_bands.temp_c.low_alarm:.2f} C",
-                ),
+        elif telemetry.temperature_c <= env_bands.temp_c.low_alarm:
+            matches.append(
+                DetectorMatch(
+                    detector="module_temp_low",
+                    fault_group="module_temp_low",
+                    action="CHECK_CHASSIS_AMBIENT_AND_THERMAL_CONTROL",
+                    severity="CRITICAL",
+                    confidence=0.87,
+                    evidence=(
+                        f"module temperature {telemetry.temperature_c:.2f} C <= "
+                        f"low alarm {env_bands.temp_c.low_alarm:.2f} C",
+                    ),
+                )
             )
-        )
-    elif telemetry.temperature_c <= env_bands.temp_c.low_warn:
-        matches.append(
-            DetectorMatch(
-                detector="module_temp_low",
-                fault_group="module_temp_low",
-                action="CHECK_CHASSIS_AMBIENT_AND_THERMAL_CONTROL",
-                severity="WARN",
-                confidence=0.78,
-                evidence=(
-                    f"module temperature {telemetry.temperature_c:.2f} C <= "
-                    f"low warning {env_bands.temp_c.low_warn:.2f} C",
-                ),
+        elif telemetry.temperature_c <= env_bands.temp_c.low_warn:
+            matches.append(
+                DetectorMatch(
+                    detector="module_temp_low",
+                    fault_group="module_temp_low",
+                    action="CHECK_CHASSIS_AMBIENT_AND_THERMAL_CONTROL",
+                    severity="WARN",
+                    confidence=0.78,
+                    evidence=(
+                        f"module temperature {telemetry.temperature_c:.2f} C <= "
+                        f"low warning {env_bands.temp_c.low_warn:.2f} C",
+                    ),
+                )
             )
-        )
 
     # 7. Supply voltage rail out of range.
-    if (
+    if telemetry.voltage_v is not None and (
         telemetry.voltage_v <= env_bands.vcc_v.low_alarm
         or telemetry.voltage_v >= env_bands.vcc_v.high_alarm
     ):
@@ -407,8 +427,24 @@ def _run_detectors(
             )
         )
 
-    # 8. KP4 Pre-FEC BER cliff / uncorrectable CWs / flap storm / MAC & symbol errors.
+    # 8. PRBS lane sync loss and KP4 Pre-FEC BER cliff / uncorrectable CWs / flaps / MAC errors.
     fec = telemetry.fec
+    if fec.sync_lost_lanes:
+        unsynced_str = ",".join(str(x) for x in fec.sync_lost_lanes)
+        matches.append(
+            DetectorMatch(
+                detector="prbs_lane_sync_loss",
+                fault_group="fec_ber_cliff",
+                action="ISOLATE_LINK_AND_CAPTURE_FEC_COUNTERS",
+                severity="CRITICAL",
+                confidence=0.94,
+                evidence=(
+                    f"PRBS lane sync loss on lane(s) {unsynced_str}; "
+                    "printed 0.0 BER invalidated for unsynced lane(s)",
+                ),
+            )
+        )
+
     ber = fec.raw_pre_fec_ber
     eff_ber = fec.effective_ber or 0.0
     eff_err = fec.effective_physical_errors or 0
@@ -452,7 +488,11 @@ def _run_detectors(
                 evidence=tuple(fec_crit_reasons + mac_reasons),
             )
         )
-    elif ber is not None and policy.pre_fec_ber_warn <= ber < policy.pre_fec_ber_critical:
+    elif (
+        not fec.sync_lost_lanes
+        and ber is not None
+        and policy.pre_fec_ber_warn <= ber < policy.pre_fec_ber_critical
+    ):
         matches.append(
             DetectorMatch(
                 detector="fec_ber_warn",
@@ -672,20 +712,58 @@ def evaluate_queue(
         exts = sorted(_SUPPORTED_CAPTURE_EXTS)
         raise FileNotFoundError(f"no capture files ({exts}) in {directory}")
 
-    verdicts = sort_queue_verdicts(
-        [analyze_file(p, bundle, parser_format=parser_format) for p in files]
-    )
-    healthy = sum(1 for v in verdicts if v.exit_code == EXIT_PASS)
-    action = sum(1 for v in verdicts if v.exit_code == EXIT_ACTION)
-    escalate = sum(1 for v in verdicts if v.exit_code == EXIT_ESCALATE)
-    max_exit = max(v.exit_code for v in verdicts)
+    parsed_records: list[PortTelemetry] = []
+    verdicts: list[PortVerdict] = []
+    for path in files:
+        try:
+            parsed_records.append(
+                parse_telemetry_file(path, bundle, parser_format=parser_format)
+            )
+        except TelemetryParseError as exc:
+            verdicts.append(
+                incomplete_telemetry_verdict(
+                    exc.link_id or path.stem, bundle, exc.reason_code, str(exc)
+                )
+            )
+
+    primary_dom_by_serial: dict[str, PortTelemetry] = {}
+    for tel in parsed_records:
+        if tel.pf_index == 0 and tel.module_serial and tel.has_dom:
+            primary_dom_by_serial[tel.module_serial] = tel
+
+    for tel in parsed_records:
+        evaluated_tel = tel
+        if (
+            tel.pf_index is not None
+            and tel.pf_index > 0
+            and tel.module_serial
+            and not tel.has_dom
+        ):
+            primary = primary_dom_by_serial.get(tel.module_serial)
+            if primary is not None:
+                evaluated_tel = replace(
+                    tel,
+                    temperature_c=primary.temperature_c,
+                    voltage_v=primary.voltage_v,
+                    lanes=primary.lanes,
+                    overrides=primary.overrides,
+                    has_dom=True,
+                    parse_warnings=(*tel.parse_warnings, "shared_dom_inherited_from_primary_pf"),
+                )
+        verdicts.append(evaluate_telemetry(evaluated_tel, bundle))
+
+    ordered_verdicts = sort_queue_verdicts(verdicts)
+    healthy = sum(1 for v in ordered_verdicts if v.exit_code == EXIT_PASS)
+    action = sum(1 for v in ordered_verdicts if v.exit_code == EXIT_ACTION)
+    escalate = sum(1 for v in ordered_verdicts if v.exit_code == EXIT_ESCALATE)
+    max_exit = max(v.exit_code for v in ordered_verdicts)
     return RackQueueReport(
         profile_sha256=bundle.sha256,
         schema_version=bundle.schema_version,
-        total_ports=len(verdicts),
+        total_ports=len(ordered_verdicts),
         healthy_count=healthy,
         action_count=action,
         escalate_count=escalate,
         max_exit_code=max_exit,
-        verdicts=tuple(verdicts),
+        verdicts=tuple(ordered_verdicts),
     )

@@ -1,0 +1,42 @@
+{
+  "case_id": "case-port-stays-no-rma",
+  "media_type": "OPTICAL",
+  "suspect_module_sn": "SN-OPTIC-X101",
+  "control_module_sn": "SN-OPTIC-Y102",
+  "port_a": "leaf01:Ethernet1/3",
+  "port_b": "leaf01:Ethernet1/4",
+  "stages": {
+    "t0": {
+      "capture": "../rack/port-02-dirty-mpo-lane3-skew.txt",
+      "module_sn": "SN-OPTIC-X101",
+      "port": "leaf01:Ethernet1/3",
+      "load_state": "traffic_hot"
+    },
+    "t1": {
+      "capture": "../rack/port-02-dirty-mpo-lane3-skew.txt",
+      "module_sn": "SN-OPTIC-X101",
+      "port": "leaf01:Ethernet1/3",
+      "load_state": "traffic_hot",
+      "cleaned": true,
+      "reseated": true
+    },
+    "control": {
+      "capture": "../rack/port-01-healthy-800g-dr8.txt",
+      "module_sn": "SN-OPTIC-Y102",
+      "port": "leaf01:Ethernet1/4",
+      "load_state": "traffic_hot"
+    },
+    "t2a": {
+      "capture": "../rack/port-02-dirty-mpo-lane3-skew.txt",
+      "module_sn": "SN-OPTIC-Y102",
+      "port": "leaf01:Ethernet1/3",
+      "load_state": "traffic_hot"
+    },
+    "t2b": {
+      "capture": "../rack/port-01-healthy-800g-dr8.txt",
+      "module_sn": "SN-OPTIC-X101",
+      "port": "leaf01:Ethernet1/4",
+      "load_state": "traffic_hot"
+    }
+  }
+}

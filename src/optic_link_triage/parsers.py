@@ -1,4 +1,4 @@
-"""Parsers for Linux ethtool -m, Arista EOS DOM/error counters, and mlxlink output."""
+"""Parsers for Linux ethtool -m, Arista EOS DOM/error counters, mlxlink, and switch_ber."""
 
 from __future__ import annotations
 
@@ -90,6 +90,39 @@ _MLX_LANE_KEY_RE = re.compile(
     re.I,
 )
 _MLX_UNIT_IN_KEY_RE = re.compile(r"\[([^\]]+)\]")
+
+_SYNC_LOST_STATES = frozenset({"LINK_DOWN", "NO_SYNC", "UNLOCKED", "LOSS_OF_SYNC"})
+_INVALID_SERIAL_TOKENS = frozenset({"", "NA", "NONE", "NOTPRESENT", "UNKNOWN"})
+_DAC_MEDIA_RE = re.compile(r"\b(?:CR[1248]|DAC|PASSIVE\s+COPPER|COPPER)\b", re.I)
+_AOC_MEDIA_RE = re.compile(r"\b(?:AOC|ACTIVE\s+OPTICAL)\b", re.I)
+_SW_FPP_HDR_RE = re.compile(
+    r"^\s*(fpp\d+)\(\s*\d+\s*\)\s+(\S+)\s+(\d+)\s+(\S+)(.*)$",
+    re.I,
+)
+_SW_FPP_BER_RE = re.compile(r"^\s*(fpp\d+)\[(\d+)\]\s*:\s*([^\s]+)\s*$", re.I)
+_SW_PRBS_ROW_RE = re.compile(r"^\s*\|\s*(.+?)\s*\|\s*$")
+_SW_SFP_PASS_RE = re.compile(r"^\s*SFP\s+test\s+all\b", re.I)
+_SW_SERIAL_RE = re.compile(
+    r"\b(?:Module\s+)?Serial(?:\s+Number)?\s*:\s*(.+?)"
+    r"(?=\s{2,}|\s+(?:Vendor|Part\s+Number|Medium\s+Type|Media\s+Type|Cable\s+Type|"
+    r"Temp(?:erature)?|Port)\s*:|$)",
+    re.I,
+)
+_SW_MEDIA_RE = re.compile(
+    r"\b(?:Medium|Media|Cable)\s+Type\s*:\s*(.+?)"
+    r"(?=\s{2,}|\s+(?:Vendor|Part\s+Number|Serial(?:\s+Number)?|Temp(?:erature)?|Port)\s*:|$)",
+    re.I,
+)
+_SW_PART_RE = re.compile(
+    r"\bPart\s+Number\s*:\s*(.+?)"
+    r"(?=\s{2,}|\s+(?:Vendor|Serial(?:\s+Number)?|Medium\s+Type|Media\s+Type|"
+    r"Cable\s+Type|Temp(?:erature)?|Port)\s*:|$)",
+    re.I,
+)
+_SW_TEMP_RE = re.compile(r"\bTemp(?:erature)?(?:\s*\[C\]|\s*\(C\))?\s*:\s*([^\s,;]+)", re.I)
+_SW_PORT_PREFIX_RE = re.compile(r"^\s*(Port\s+\d+)\s*:", re.I)
+_SW_FEC_TOKEN_RE = re.compile(r"\b(RS544[^\s]*|RS-FEC[^\s]*|KP4[^\s]*)\b", re.I)
+_CR_LANE_HINT_RE = re.compile(r"\b(?:400G|800G|200G|100G)?-?CR(\d+)\b", re.I)
 
 
 class TelemetryParseError(ValueError):
@@ -332,6 +365,32 @@ def parse_optical_power(
     return _normalize_dbm(val, los_cutoff_dbm)
 
 
+def _normalize_console_capture(text: str) -> str:
+    """Normalize line endings and repair common glued console table/prompt boundaries."""
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    normalized = re.sub(r"\|\|\s*(?=\d)", "|\n|", normalized)
+    normalized = re.sub(
+        r"(?<=[^\s\n])\s*(?=\[?\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2})",
+        "\n",
+        normalized,
+    )
+    normalized = re.sub(r"(?<=[^\s\n])\s*(?=fpp\d+\[\d+\])", "\n", normalized, flags=re.I)
+    normalized = re.sub(r"(?<=[^\s\n])\s*(?=Port\s+\d+\s*:)", "\n", normalized, flags=re.I)
+    normalized = re.sub(r"(?<=[^\s\n-+])\s*(?=-{5,})", "\n", normalized)
+    normalized = re.sub(r"(-{5,}[+-]*)\s*(?=[^\s\n-+])", r"\1\n", normalized)
+    return normalized
+
+
+def _clean_module_serial(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    stripped = raw.strip()
+    compact = re.sub(r"[\s/_-]+", "", stripped).upper()
+    if compact in _INVALID_SERIAL_TOKENS:
+        return None
+    return stripped
+
+
 def _extract_metadata(lines: list[str]) -> tuple[dict[str, str], list[str]]:
     meta: dict[str, str] = {}
     body: list[str] = []
@@ -344,12 +403,44 @@ def _extract_metadata(lines: list[str]) -> tuple[dict[str, str], list[str]]:
     return meta, body
 
 
+def _fallback_switch_ber_profile(
+    bundle: ProfileBundle,
+    lane_hint: int | None,
+    text: str,
+) -> str:
+    if lane_hint is None:
+        m_cr = _CR_LANE_HINT_RE.search(text)
+        if m_cr:
+            lane_hint = int(m_cr.group(1))
+        else:
+            fpp_lanes = re.findall(r"\bfpp\d+\[(\d+)\]\s*:", text, re.I)
+            if fpp_lanes:
+                lane_hint = len(set(fpp_lanes))
+            else:
+                prbs_lanes = re.findall(r"^\s*\|\s*\d+\s*:\s*(\d+)\s*:", text, re.M)
+                if prbs_lanes:
+                    lane_hint = len(set(prbs_lanes))
+
+    preferred_by_lanes = {8: "800G-DR8", 4: "400G-DR4"}
+    if lane_hint in preferred_by_lanes and preferred_by_lanes[lane_hint] in bundle.profiles:
+        return preferred_by_lanes[lane_hint]
+    if lane_hint is not None:
+        for name, prof in bundle.profiles.items():
+            if prof.lane_count == lane_hint:
+                return name
+    if "800G-DR8" in bundle.profiles:
+        return "800G-DR8"
+    return next(iter(bundle.profiles))
+
+
 def _resolve_profile_name(
     bundle: ProfileBundle,
     explicit_profile: str | None,
     meta: dict[str, str],
     text: str,
     link_id: str,
+    *,
+    parser_format: str = "",
 ) -> str:
     candidate = explicit_profile or meta.get("profile")
     if candidate:
@@ -359,6 +450,10 @@ def _resolve_profile_name(
         for pat, canonical in _PROFILE_PATTERNS:
             if pat.search(norm) and canonical in bundle.profiles:
                 return canonical
+        if parser_format == "switch_ber":
+            m_cr = _CR_LANE_HINT_RE.search(norm)
+            if m_cr:
+                return _fallback_switch_ber_profile(bundle, int(m_cr.group(1)), text)
         raise TelemetryParseError(
             "unknown_profile", f"unknown transceiver profile: {norm!r}", link_id
         )
@@ -375,29 +470,45 @@ def _resolve_profile_name(
             f"multiple transceiver profiles detected in telemetry: {', '.join(matches)}",
             link_id,
         )
+    if parser_format == "switch_ber":
+        return _fallback_switch_ber_profile(bundle, None, text)
     raise TelemetryParseError(
         "missing_profile", "transceiver profile not declared or recognized", link_id
     )
 
 
 def detect_parser_format(text: str) -> str:
-    """Auto-detect whether text matches ethtool, eos, or mlxlink output."""
+    """Auto-detect whether text matches ethtool, eos, mlxlink, or switch_ber output."""
+    normalized = _normalize_console_capture(text)
     if re.search(
-        r"Laser\s+bias\s+current|Receiver\s+signal\s+average\s+optical\s+power", text, re.I
+        r"Laser\s+bias\s+current|Receiver\s+signal\s+average\s+optical\s+power",
+        normalized,
+        re.I,
     ):
         return "ethtool"
-    if re.search(r"Module\s+temperature\s*:.*degrees\s*C", text, re.I):
+    if re.search(r"Module\s+temperature\s*:.*degrees\s*C", normalized, re.I):
         return "ethtool"
     if re.search(
-        r"Raw\s+Physical\s+BER|Effective\s+Physical\s+BER|TX\s+Bias\s+Current\s*\[", text, re.I
+        r"Raw\s+Physical\s+BER|Effective\s+Physical\s+BER|TX\s+Bias\s+Current\s*\[",
+        normalized,
+        re.I,
     ):
         return "mlxlink"
-    if re.search(r"Bias\s*\(mA\)|show\s+interfaces\s+transceiver\s+dom", text, re.I):
+    if re.search(
+        r"\bfpp\d+\[\d+\]\s*:|\bfpp\d+\(\s*\d+\s*\)"
+        r"|\|\s*\d+\s*:\s*\d+\s*:[^|\n]*:\s*PRBS\d*\s*:"
+        r"|\bSFP\s+test\s+all\b",
+        normalized,
+        re.I,
+    ):
+        return "switch_ber"
+    if re.search(r"Bias\s*\(mA\)|show\s+interfaces\s+transceiver\s+dom", normalized, re.I):
         return "eos"
-    if re.search(r"^\s*(?:Ethernet|Et)\d+/\d+", text, re.I | re.M):
+    if re.search(r"^\s*(?:Ethernet|Et)\d+/\d+", normalized, re.I | re.M):
         return "eos"
     raise TelemetryParseError(
-        "unrecognized_format", "unable to auto-detect telemetry format (ethtool, eos, mlxlink)"
+        "unrecognized_format",
+        "unable to auto-detect telemetry format (ethtool, eos, mlxlink, switch_ber)",
     )
 
 
@@ -509,6 +620,8 @@ def _apply_meta_fec(base: FECMetrics, meta: dict[str, str], link_id: str) -> FEC
         tx_errors=tx_err,
         flap_count=flaps,
         fec_type=fec_type,
+        per_lane_pre_fec_ber=base.per_lane_pre_fec_ber,
+        sync_lost_lanes=base.sync_lost_lanes,
     )
 
 
@@ -977,6 +1090,11 @@ def _parse_mlxlink(
     ucw: int | None = None
     flaps: int | None = None
     width: int | None = None
+    module_serial: str | None = _clean_module_serial(meta.get("module_serial"))
+    pf_index: int | None = (
+        _parse_nonneg_int(meta["pf_index"], "pf_index", link_id) if "pf_index" in meta else None
+    )
+    warnings: list[str] = []
 
     bias_by_lane: dict[int, float] = {}
     tx_by_lane: dict[int, tuple[float, bool]] = {}
@@ -1008,6 +1126,21 @@ def _parse_mlxlink(
         if key_l == "fec":
             fec_type = val_raw
             continue
+        if key_l in ("module serial number", "serial number"):
+            cleaned_sn = _clean_module_serial(val_raw)
+            if cleaned_sn is None:
+                warnings.append("missing_or_invalid_module_serial")
+            else:
+                module_serial = cleaned_sn
+            continue
+        if key_l in ("pf", "pf index"):
+            mpf = re.search(r"(\d+)", val_raw)
+            if not mpf:
+                raise TelemetryParseError(
+                    "invalid_integer", f"pf_index: expected integer, got {val_raw!r}", link_id
+                )
+            pf_index = int(mpf.group(1))
+            continue
         if key_l.startswith("temperature"):
             tok = val_raw.split()[0]
             temp_c = _parse_finite_float(tok, "temperature_c", link_id)
@@ -1020,7 +1153,12 @@ def _parse_mlxlink(
             vcc_v = v
             continue
         if key_l in ("raw physical ber", "raw ber"):
-            raw_ber = _parse_ber(val_raw.split()[0], "raw_pre_fec_ber", link_id)
+            parsed_raw = _parse_ber(val_raw.split()[0], "raw_pre_fec_ber", link_id)
+            if 0.0 < parsed_raw <= 1e-200:
+                raw_ber = None
+                warnings.append("raw_ber_floor_sentinel_excluded")
+            else:
+                raw_ber = parsed_raw
             continue
         if key_l in ("effective physical ber", "effective ber"):
             eff_ber = _parse_ber(
@@ -1123,42 +1261,53 @@ def _parse_mlxlink(
                             los_cutoff_dbm=los_cutoff_dbm,
                         )
 
-    if temp_c is None or vcc_v is None:
-        raise TelemetryParseError(
-            "missing_env_telemetry",
-            "mlxlink capture missing Temperature or Voltage",
-            link_id,
-        )
-    if width is not None and width != expected_lanes:
-        raise TelemetryParseError(
-            "lane_count_mismatch",
-            f"mlxlink Width {width}x does not match profile lane_count {expected_lanes}",
-            link_id,
-        )
+    is_secondary_pf = pf_index is not None and pf_index > 0 and module_serial is not None
+    any_lane_dom = bool(bias_by_lane or tx_by_lane or rx_by_lane)
 
-    all_lane_ids = sorted(set(bias_by_lane) | set(tx_by_lane) | set(rx_by_lane))
-    raw_lanes: dict[int, LaneDOM] = {}
-    for lane in all_lane_ids:
-        if lane not in bias_by_lane or lane not in tx_by_lane or lane not in rx_by_lane:
+    if is_secondary_pf and not any_lane_dom and (temp_c is None or vcc_v is None):
+        has_dom = False
+        lanes: tuple[LaneDOM, ...] = ()
+        temp_c = None
+        vcc_v = None
+    else:
+        has_dom = True
+        if temp_c is None or vcc_v is None:
             raise TelemetryParseError(
-                "missing_lane_field",
-                f"lane {lane} missing one or more of bias/tx/rx fields",
+                "missing_env_telemetry",
+                "mlxlink capture missing Temperature or Voltage",
                 link_id,
             )
-        tx_dbm, tx_los = tx_by_lane[lane]
-        rx_dbm, rx_los = rx_by_lane[lane]
-        raw_lanes[lane] = LaneDOM(
-            lane=lane,
-            tx_bias_ma=bias_by_lane[lane],
-            tx_dbm=tx_dbm,
-            rx_dbm=rx_dbm,
-            is_los=rx_los,
-            tx_los=tx_los,
+        if width is not None and width != expected_lanes:
+            raise TelemetryParseError(
+                "lane_count_mismatch",
+                f"mlxlink Width {width}x does not match profile lane_count {expected_lanes}",
+                link_id,
+            )
+
+        all_lane_ids = sorted(set(bias_by_lane) | set(tx_by_lane) | set(rx_by_lane))
+        raw_lanes: dict[int, LaneDOM] = {}
+        for lane in all_lane_ids:
+            if lane not in bias_by_lane or lane not in tx_by_lane or lane not in rx_by_lane:
+                raise TelemetryParseError(
+                    "missing_lane_field",
+                    f"lane {lane} missing one or more of bias/tx/rx fields",
+                    link_id,
+                )
+            tx_dbm, tx_los = tx_by_lane[lane]
+            rx_dbm, rx_los = rx_by_lane[lane]
+            raw_lanes[lane] = LaneDOM(
+                lane=lane,
+                tx_bias_ma=bias_by_lane[lane],
+                tx_dbm=tx_dbm,
+                rx_dbm=rx_dbm,
+                is_los=rx_los,
+                tx_los=tx_los,
+            )
+
+        lanes = _validate_and_order_lanes(
+            raw_lanes, expected_lanes, link_id, allow_zero_based=True
         )
 
-    lanes = _validate_and_order_lanes(
-        raw_lanes, expected_lanes, link_id, allow_zero_based=True
-    )
     fec = _apply_meta_fec(
         FECMetrics(
             raw_pre_fec_ber=raw_ber,
@@ -1181,13 +1330,210 @@ def _parse_mlxlink(
         fec=fec,
         link_state=link_state,
         speed=speed,
+        parse_warnings=tuple(warnings),
+        module_serial=module_serial,
+        pf_index=pf_index,
+        has_dom=has_dom,
+    )
+
+
+def _parse_switch_ber(
+    body_lines: list[str],
+    meta: dict[str, str],
+    link_id: str,
+    profile_name: str,
+) -> PortTelemetry:
+    link_state = meta.get("link_state", "UP").upper()
+    speed: str | None = None
+    port_name: str | None = meta.get("port")
+    fec_type: str | None = None
+    media_type = meta.get("media_type", "OPTICAL").upper()
+    module_serial: str | None = _clean_module_serial(meta.get("module_serial"))
+    saw_invalid_serial = False
+    parsed_temp: float | None = None
+    warnings: list[str] = []
+
+    sfp_pass_indices = [i for i, ln in enumerate(body_lines) if _SW_SFP_PASS_RE.match(ln)]
+    if len(sfp_pass_indices) > 1:
+        warnings.append("multiple_sfp_passes_used_last")
+    skip_sfp_start = sfp_pass_indices[0] if len(sfp_pass_indices) > 1 else -1
+    skip_sfp_end = sfp_pass_indices[-1] if len(sfp_pass_indices) > 1 else -1
+
+    lane_bers: dict[int, float | None] = {}
+    raw_sync_lost: set[int] = set()
+
+    for idx, line in enumerate(body_lines):
+        stripped = line.strip()
+        if not stripped:
+            continue
+
+        # PRBS pipe-table row: | 27 : 0 : ISG11 : 5 : PRBS31 : 0 : LINK_DOWN : 0.0 : FAIL |
+        m_prbs = _SW_PRBS_ROW_RE.match(stripped)
+        if m_prbs:
+            parts = [p.strip() for p in m_prbs.group(1).split(":")]
+            if len(parts) >= 8 and parts[0].isdigit() and parts[1].isdigit():
+                if port_name is None:
+                    port_name = f"Port {parts[0]}"
+                raw_lane = int(parts[1])
+                if raw_lane in lane_bers:
+                    raise TelemetryParseError(
+                        "duplicate_lane", f"duplicate PRBS entry for lane {raw_lane}", link_id
+                    )
+                sync_status = parts[6].upper()
+                ber_tok = parts[7]
+                if sync_status in _SYNC_LOST_STATES:
+                    lane_bers[raw_lane] = None
+                    raw_sync_lost.add(raw_lane)
+                else:
+                    lane_bers[raw_lane] = _parse_ber(
+                        ber_tok, f"lane_{raw_lane}.pre_fec_ber", link_id
+                    )
+            continue
+
+        # Ignore metadata from earlier SFP test all passes when multiple passes exist.
+        if skip_sfp_start <= idx < skip_sfp_end:
+            continue
+
+        m_fpp_hdr = _SW_FPP_HDR_RE.match(stripped)
+        if m_fpp_hdr:
+            port_name = m_fpp_hdr.group(1)
+            state_tok = m_fpp_hdr.group(2).upper()
+            link_state = "UP" if state_tok in ("UP", "ACTIVE", "LINKUP") else state_tok
+            speed = m_fpp_hdr.group(4)
+            tail = m_fpp_hdr.group(5)
+            m_fec = _SW_FEC_TOKEN_RE.search(tail)
+            if m_fec:
+                fec_type = m_fec.group(1)
+            if _DAC_MEDIA_RE.search(tail):
+                media_type = "DAC"
+            elif _AOC_MEDIA_RE.search(tail):
+                media_type = "AOC"
+            continue
+
+        m_fpp_ber = _SW_FPP_BER_RE.match(stripped)
+        if m_fpp_ber:
+            if port_name is None:
+                port_name = m_fpp_ber.group(1)
+            raw_lane = int(m_fpp_ber.group(2))
+            if raw_lane in lane_bers:
+                raise TelemetryParseError(
+                    "duplicate_lane", f"duplicate BER entry for lane {raw_lane}", link_id
+                )
+            val_tok = m_fpp_ber.group(3)
+            if val_tok.upper() in _SYNC_LOST_STATES:
+                lane_bers[raw_lane] = None
+                raw_sync_lost.add(raw_lane)
+            else:
+                lane_bers[raw_lane] = _parse_ber(
+                    val_tok, f"lane_{raw_lane}.pre_fec_ber", link_id
+                )
+            continue
+
+        m_port = _SW_PORT_PREFIX_RE.match(stripped)
+        if m_port and port_name is None:
+            port_name = m_port.group(1)
+
+        m_sn = _SW_SERIAL_RE.search(stripped)
+        if m_sn:
+            cleaned = _clean_module_serial(m_sn.group(1))
+            if cleaned is None:
+                module_serial = None
+                saw_invalid_serial = True
+            else:
+                module_serial = cleaned
+                saw_invalid_serial = False
+
+        m_med = _SW_MEDIA_RE.search(stripped)
+        if m_med:
+            med_val = m_med.group(1)
+            if _DAC_MEDIA_RE.search(med_val):
+                media_type = "DAC"
+            elif _AOC_MEDIA_RE.search(med_val):
+                media_type = "AOC"
+            else:
+                media_type = "OPTICAL"
+
+        m_part = _SW_PART_RE.search(stripped)
+        if m_part and media_type == "OPTICAL":
+            part_val = m_part.group(1)
+            if _DAC_MEDIA_RE.search(part_val):
+                media_type = "DAC"
+            elif _AOC_MEDIA_RE.search(part_val):
+                media_type = "AOC"
+
+        m_temp = _SW_TEMP_RE.search(stripped)
+        if m_temp:
+            parsed_temp = _parse_finite_float(m_temp.group(1), "temperature_c", link_id)
+
+    if not lane_bers:
+        raise TelemetryParseError(
+            "missing_lanes", "no switch_ber lane BER readings found in telemetry", link_id
+        )
+
+    if module_serial is None or saw_invalid_serial:
+        warnings.append("missing_or_invalid_module_serial")
+
+    indices = sorted(lane_bers.keys())
+    if indices[0] == 0:
+        expected = list(range(0, len(indices)))
+        if indices != expected:
+            raise TelemetryParseError(
+                "gapped_lanes", f"expected contiguous lanes {expected}, got {indices}", link_id
+            )
+        per_lane_ber = tuple(lane_bers[i] for i in indices)
+        sync_lost = tuple(i + 1 for i in sorted(raw_sync_lost))
+    else:
+        expected = list(range(1, len(indices) + 1))
+        if indices != expected:
+            raise TelemetryParseError(
+                "gapped_lanes", f"expected contiguous lanes {expected}, got {indices}", link_id
+            )
+        per_lane_ber = tuple(lane_bers[i] for i in indices)
+        sync_lost = tuple(sorted(raw_sync_lost))
+
+    finite_bers = [b for b in per_lane_ber if b is not None]
+    worst_ber = max(finite_bers) if finite_bers else None
+
+    if media_type == "DAC":
+        temperature_c: float | None = None
+    else:
+        temperature_c = parsed_temp if (parsed_temp is not None and parsed_temp > 0.0) else None
+
+    fec = _apply_meta_fec(
+        FECMetrics(
+            raw_pre_fec_ber=worst_ber,
+            fec_type=fec_type,
+            per_lane_pre_fec_ber=per_lane_ber,
+            sync_lost_lanes=sync_lost,
+        ),
+        meta,
+        link_id,
+    )
+    return PortTelemetry(
+        link_id=link_id,
+        parser_format="switch_ber",
+        profile_name=profile_name,
+        temperature_c=temperature_c,
+        voltage_v=None,
+        lanes=(),
+        fec=fec,
+        link_state=link_state,
+        speed=speed,
+        port_name=port_name,
+        parse_warnings=tuple(warnings),
+        media_type=media_type,
+        module_serial=module_serial,
+        has_dom=False,
     )
 
 
 def apply_baseline(telemetry: PortTelemetry, baseline_path: Path) -> PortTelemetry:
-    """Apply baseline counter snapshot (EOS text or JSON) to compute deltas."""
+    """Apply baseline counter/thermal/bias snapshot (EOS text or JSON) to compute deltas."""
     raw_text = _read_bounded_utf8(baseline_path, telemetry.link_id, error_prefix="baseline_")
     stripped = raw_text.lstrip()
+    base_temp_c: float | None = None
+    base_lane_bias: list[float] | None = None
+
     if stripped.startswith("{"):
         try:
             loaded = json.loads(raw_text)
@@ -1218,12 +1564,75 @@ def apply_baseline(telemetry: PortTelemetry, baseline_path: Path) -> PortTelemet
                         telemetry.link_id,
                     )
                 base_counters[key] = val
+
+        if "temperature_c" in loaded:
+            raw_t = loaded["temperature_c"]
+            if (
+                isinstance(raw_t, bool)
+                or not isinstance(raw_t, (int, float))
+                or not math.isfinite(float(raw_t))
+            ):
+                raise TelemetryParseError(
+                    "invalid_baseline",
+                    "baseline field 'temperature_c' must be a finite number",
+                    telemetry.link_id,
+                )
+            base_temp_c = float(raw_t)
+
+        if "lane_bias_ma" in loaded:
+            raw_b = loaded["lane_bias_ma"]
+            if not isinstance(raw_b, list) or not raw_b:
+                raise TelemetryParseError(
+                    "invalid_baseline",
+                    "baseline field 'lane_bias_ma' must be a non-empty list of numbers",
+                    telemetry.link_id,
+                )
+            parsed_bias: list[float] = []
+            for item in raw_b:
+                if (
+                    isinstance(item, bool)
+                    or not isinstance(item, (int, float))
+                    or not math.isfinite(float(item))
+                    or float(item) < 0.0
+                ):
+                    raise TelemetryParseError(
+                        "invalid_baseline",
+                        "baseline 'lane_bias_ma' entries must be finite non-negative numbers",
+                        telemetry.link_id,
+                    )
+                parsed_bias.append(float(item))
+            base_lane_bias = parsed_bias
     else:
         base_counters = _parse_eos_counters(
             raw_text.splitlines(), telemetry.link_id, target_port=telemetry.port_name
         )
 
     warnings = list(telemetry.parse_warnings)
+
+    thermal_drift_c_delta = telemetry.thermal_drift_c_delta
+    if base_temp_c is not None and telemetry.temperature_c is not None:
+        thermal_drift_c_delta = round(telemetry.temperature_c - base_temp_c, 4)
+        if thermal_drift_c_delta > 15.0:
+            warnings.append("high_thermal_delta_from_cold_baseline")
+
+    max_bias_delta_ma = telemetry.max_bias_delta_ma
+    if base_lane_bias is not None and telemetry.has_dom and telemetry.lanes:
+        if len(base_lane_bias) != len(telemetry.lanes):
+            raise TelemetryParseError(
+                "invalid_baseline",
+                f"baseline 'lane_bias_ma' length {len(base_lane_bias)} does not match "
+                f"lane count {len(telemetry.lanes)}",
+                telemetry.link_id,
+            )
+        max_bias_delta_ma = round(
+            max(
+                abs(lane.tx_bias_ma - b_val)
+                for lane, b_val in zip(telemetry.lanes, base_lane_bias, strict=True)
+            ),
+            4,
+        )
+        if max_bias_delta_ma > 10.0:
+            warnings.append("high_bias_drift_from_cold_baseline")
 
     def _delta(cur: int | None, key: str) -> int | None:
         if cur is None or key not in base_counters:
@@ -1257,6 +1666,8 @@ def apply_baseline(telemetry: PortTelemetry, baseline_path: Path) -> PortTelemet
         tx_errors=_delta(cur_fec.tx_errors, "tx_errors"),
         flap_count=_delta(cur_fec.flap_count, "flap_count"),
         fec_type=cur_fec.fec_type,
+        per_lane_pre_fec_ber=cur_fec.per_lane_pre_fec_ber,
+        sync_lost_lanes=cur_fec.sync_lost_lanes,
     )
     return PortTelemetry(
         link_id=telemetry.link_id,
@@ -1272,6 +1683,12 @@ def apply_baseline(telemetry: PortTelemetry, baseline_path: Path) -> PortTelemet
         overrides=telemetry.overrides,
         flags=telemetry.flags,
         parse_warnings=tuple(warnings),
+        media_type=telemetry.media_type,
+        module_serial=telemetry.module_serial,
+        pf_index=telemetry.pf_index,
+        has_dom=telemetry.has_dom,
+        thermal_drift_c_delta=thermal_drift_c_delta,
+        max_bias_delta_ma=max_bias_delta_ma,
     )
 
 
@@ -1294,7 +1711,8 @@ def parse_telemetry_text(
     if not text.strip():
         raise TelemetryParseError("empty_input", "telemetry capture is empty", link_id)
 
-    meta, body_lines = _extract_metadata(text.splitlines())
+    normalized_text = _normalize_console_capture(text)
+    meta, body_lines = _extract_metadata(normalized_text.splitlines())
     effective_link_id = meta.get("link_id", link_id)
     body_text = "\n".join(body_lines)
     if not body_text.strip():
@@ -1303,13 +1721,13 @@ def parse_telemetry_text(
     fmt = parser_format.lower()
     if fmt == "auto":
         fmt = meta.get("parser", "").lower() or detect_parser_format(body_text)
-    if fmt not in ("ethtool", "eos", "mlxlink"):
+    if fmt not in ("ethtool", "eos", "mlxlink", "switch_ber"):
         raise TelemetryParseError(
             "unsupported_parser", f"unsupported parser format: {fmt!r}", effective_link_id
         )
 
     resolved_profile = _resolve_profile_name(
-        bundle, profile_name, meta, body_text, effective_link_id
+        bundle, profile_name, meta, body_text, effective_link_id, parser_format=fmt
     )
     profile = bundle.profiles[resolved_profile]
     los_cutoff = bundle.fec_policy.los_dbm_threshold
@@ -1322,6 +1740,8 @@ def parse_telemetry_text(
         return _parse_eos(
             body_lines, meta, effective_link_id, resolved_profile, profile.lane_count, los_cutoff
         )
+    if fmt == "switch_ber":
+        return _parse_switch_ber(body_lines, meta, effective_link_id, resolved_profile)
     return _parse_mlxlink(
         body_lines, meta, effective_link_id, resolved_profile, profile.lane_count, los_cutoff
     )

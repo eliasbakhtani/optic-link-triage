@@ -114,75 +114,87 @@ def compute_physics(
 ) -> PhysicsSummary:
     """Compute per-lane margins, per-bank skew/spread, overdrive, and KP4 metrics."""
     _env_bands, env_source = effective_env_thresholds(telemetry, env_defaults)
-    rx_band, tx_band, bias_band, optical_source = effective_optical_thresholds(telemetry, profile)
+    if telemetry.temperature_c is None and telemetry.voltage_v is None:
+        env_source = "none"
 
     lane_margins: list[LaneMargin] = []
     overdrive_lanes: list[int] = []
-
-    for lane in telemetry.lanes:
-        bank_index = (lane.lane - 1) // profile.bank_size
-        overdrive = (not lane.is_los) and (lane.rx_dbm > profile.rx_damage_dbm)
-        if overdrive:
-            overdrive_lanes.append(lane.lane)
-
-        lane_margins.append(
-            LaneMargin(
-                lane=lane.lane,
-                bank_index=bank_index,
-                rx_dbm=lane.rx_dbm,
-                rx_margin_to_lw_db=round(lane.rx_dbm - rx_band.low_warn, 4),
-                rx_margin_to_la_db=round(lane.rx_dbm - rx_band.low_alarm, 4),
-                tx_dbm=lane.tx_dbm,
-                tx_margin_to_lw_db=round(lane.tx_dbm - tx_band.low_warn, 4),
-                bias_ma=lane.tx_bias_ma,
-                is_los=lane.is_los,
-                rx_below_lw=lane.is_los or (lane.rx_dbm < rx_band.low_warn),
-                rx_below_la=lane.is_los or (lane.rx_dbm < rx_band.low_alarm),
-                rx_above_hw=(not lane.is_los) and (lane.rx_dbm > rx_band.high_warn),
-                rx_above_ha=(not lane.is_los) and (lane.rx_dbm > rx_band.high_alarm),
-                rx_overdrive_damage_risk=overdrive,
-                tx_below_lw=lane.tx_dbm < tx_band.low_warn,
-                tx_below_la=lane.tx_dbm < tx_band.low_alarm,
-                bias_low=lane.tx_bias_ma < bias_band.low_warn,
-                bias_high_warn=lane.tx_bias_ma >= bias_band.high_warn,
-                bias_high_alarm=lane.tx_bias_ma >= bias_band.high_alarm,
-            )
-        )
-
-    num_banks = profile.lane_count // profile.bank_size
     banks: list[BankMetrics] = []
-    for b_idx in range(num_banks):
-        b_margins = [lm for lm in lane_margins if lm.bank_index == b_idx]
-        rx_vals = [lm.rx_dbm for lm in b_margins]
-        non_los_rx = [lm.rx_dbm for lm in b_margins if not lm.is_los]
-        min_rx = min(rx_vals)
-        max_rx = max(rx_vals)
-        if not non_los_rx:
-            skew: float | None = None
-            spread: float | None = None
-            med_rx: float | None = None
-        else:
-            skew = round(max_rx - min_rx, 4)
-            spread = skew
-            med_rx = round(float(statistics.median(non_los_rx)), 4)
 
-        banks.append(
-            BankMetrics(
-                bank_index=b_idx,
-                lanes=tuple(lm.lane for lm in b_margins),
-                rx_skew_db=skew,
-                rx_spread_db=spread,
-                min_rx_dbm=min_rx,
-                max_rx_dbm=max_rx,
-                median_rx_dbm=med_rx,
-                median_tx_dbm=round(float(statistics.median([lm.tx_dbm for lm in b_margins])), 4),
-                median_bias_ma=round(
-                    float(statistics.median([lm.bias_ma for lm in b_margins])), 4
-                ),
-                los_lanes=tuple(lm.lane for lm in b_margins if lm.is_los),
-                below_lw_lanes=tuple(lm.lane for lm in b_margins if lm.rx_below_lw),
-            )
+    if telemetry.has_dom and telemetry.lanes:
+        rx_band, tx_band, bias_band, optical_source = effective_optical_thresholds(
+            telemetry, profile
         )
+
+        for lane in telemetry.lanes:
+            bank_index = (lane.lane - 1) // profile.bank_size
+            overdrive = (not lane.is_los) and (lane.rx_dbm > profile.rx_damage_dbm)
+            if overdrive:
+                overdrive_lanes.append(lane.lane)
+
+            lane_margins.append(
+                LaneMargin(
+                    lane=lane.lane,
+                    bank_index=bank_index,
+                    rx_dbm=lane.rx_dbm,
+                    rx_margin_to_lw_db=round(lane.rx_dbm - rx_band.low_warn, 4),
+                    rx_margin_to_la_db=round(lane.rx_dbm - rx_band.low_alarm, 4),
+                    tx_dbm=lane.tx_dbm,
+                    tx_margin_to_lw_db=round(lane.tx_dbm - tx_band.low_warn, 4),
+                    bias_ma=lane.tx_bias_ma,
+                    is_los=lane.is_los,
+                    rx_below_lw=lane.is_los or (lane.rx_dbm < rx_band.low_warn),
+                    rx_below_la=lane.is_los or (lane.rx_dbm < rx_band.low_alarm),
+                    rx_above_hw=(not lane.is_los) and (lane.rx_dbm > rx_band.high_warn),
+                    rx_above_ha=(not lane.is_los) and (lane.rx_dbm > rx_band.high_alarm),
+                    rx_overdrive_damage_risk=overdrive,
+                    tx_below_lw=lane.tx_dbm < tx_band.low_warn,
+                    tx_below_la=lane.tx_dbm < tx_band.low_alarm,
+                    bias_low=lane.tx_bias_ma < bias_band.low_warn,
+                    bias_high_warn=lane.tx_bias_ma >= bias_band.high_warn,
+                    bias_high_alarm=lane.tx_bias_ma >= bias_band.high_alarm,
+                )
+            )
+
+        num_banks = profile.lane_count // profile.bank_size
+        for b_idx in range(num_banks):
+            b_margins = [lm for lm in lane_margins if lm.bank_index == b_idx]
+            if not b_margins:
+                continue
+            rx_vals = [lm.rx_dbm for lm in b_margins]
+            non_los_rx = [lm.rx_dbm for lm in b_margins if not lm.is_los]
+            min_rx = min(rx_vals)
+            max_rx = max(rx_vals)
+            if not non_los_rx:
+                skew: float | None = None
+                spread: float | None = None
+                med_rx: float | None = None
+            else:
+                skew = round(max_rx - min_rx, 4)
+                spread = skew
+                med_rx = round(float(statistics.median(non_los_rx)), 4)
+
+            banks.append(
+                BankMetrics(
+                    bank_index=b_idx,
+                    lanes=tuple(lm.lane for lm in b_margins),
+                    rx_skew_db=skew,
+                    rx_spread_db=spread,
+                    min_rx_dbm=min_rx,
+                    max_rx_dbm=max_rx,
+                    median_rx_dbm=med_rx,
+                    median_tx_dbm=round(
+                        float(statistics.median([lm.tx_dbm for lm in b_margins])), 4
+                    ),
+                    median_bias_ma=round(
+                        float(statistics.median([lm.bias_ma for lm in b_margins])), 4
+                    ),
+                    los_lanes=tuple(lm.lane for lm in b_margins if lm.is_los),
+                    below_lw_lanes=tuple(lm.lane for lm in b_margins if lm.rx_below_lw),
+                )
+            )
+    else:
+        optical_source = "none"
 
     pre_fec_ber = telemetry.fec.raw_pre_fec_ber
     cw_fail = rs544_cw_fail_prob(pre_fec_ber) if pre_fec_ber is not None else None

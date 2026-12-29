@@ -46,12 +46,14 @@ RANK   SCORE  STATUS          PORT                              PROFILE     ACTI
 max_exit_code=20
 ```
 
-Analyze a single capture with JSON or CSV output, explicit parser selection, or counter baseline deltas:
+Analyze a single capture with JSON or CSV output, explicit parser selection, counter/thermal baseline deltas, or A/B swap-isolation RMA gating:
 
 ```sh
 optic-link-triage analyze path/to/port.txt --parser auto --format json
+optic-link-triage analyze fixtures/switch_ber/port-prbs31-glued-sync-loss.txt --format table
 optic-link-triage analyze path/to/eos_port.txt --parser eos --baseline path/to/baseline.json
 optic-link-triage queue path/to/rack_dir --format csv
+optic-link-triage isolate fixtures/isolation/case-module-follows-rma.json --format table
 ```
 
 ## Exit Codes
@@ -69,7 +71,13 @@ Parsers (auto-detected or passed via `--parser`):
 
 - **`ethtool`**: Linux `ethtool -m` output for 4-lane SFF-8636 and 8-lane CMIS modules, including optional module-embedded DOM threshold overrides and alarm flags.
 - **`eos`**: Arista EOS `show interfaces transceiver dom` tables paired with optional `show interfaces counters errors` output (comma-delimited counters and `--baseline` delta support).
-- **`mlxlink`**: Key-value link diagnostics (`State`, `Width`, `FEC`, `Temperature`, `Voltage` in V or mV, comma-separated or per-lane bias/Tx/Rx, `Raw Physical BER`, `Effective Physical BER`, `Effective Physical Errors`).
+- **`mlxlink`**: Key-value link diagnostics (`State`, `Width`, `FEC`, `Temperature`, `Voltage` in V or mV, optional `Module Serial Number` / `PF Index` for dual-PF shared DOM inheritance, comma-separated or per-lane bias/Tx/Rx, `Raw Physical BER`, `Effective Physical BER`, `Effective Physical Errors`). Display floor sentinels (`<= 1e-200`) in `Raw Physical BER` are excluded with a warning rather than treated as healthy zero BER.
+- **`switch_ber`**: Switch console per-lane BER and PRBS31 diagnostic logs (`fppN[0..7]` BER dumps and pipe-delimited PRBS31 + `SFP test all` tables). Automatically repairs glued `||` console rows, selects the final `SFP test all` pass, disables optical DOM alarms on passive copper (`CR4`/`CR8`/`DAC`), and invalidates printed `0.0` BER whenever a lane reports `LINK_DOWN`/`NO_SYNC`/`UNLOCKED`/`LOSS_OF_SYNC`.
+
+Physical A/B swap-isolation (`isolate` subcommand):
+
+- Evaluates a JSON case tracking `t0` -> `t1` (clean/reseat) -> `control` (known-good Y on port B) -> `t2a` (Y on A) + `t2b` (X on B).
+- Fail-closed RMA gating: `cold_idle` never qualifies a passing retest or control, load states and `(module_sn, port)` roles must match across stages, and incomplete or ambiguous swaps return `INDETERMINATE_NEEDS_PHYSICAL_STEP` (exit `20`) with an explicit `next_physical_step`.
 
 Profiles declared in `profiles.toml` (`schema_version = 1`, validated with strict allowlists, no bool-as-int acceptance, finite floats only, SHA-256 recorded in every verdict):
 
@@ -94,7 +102,7 @@ Module-embedded DOM thresholds override profile defaults when all four corners (
 ## Known limitations
 
 - Offline file parser only — no live SSH/switch collection or live CMIS Page 11h latch reads.
-- Expects clean per-port captures rather than raw multi-switch dumps with vendor-specific CLI banners.
+- `switch_ber` console normalization handles common glued `||`, `fppN[lane]`, `Port N:`, and dashed-separator wraps, but assumes one target port per file rather than raw multi-switch transcripts.
 - `800G-2xFR4` bank checks evaluate each 4-lane bank independently; cross-bank offset flagging between the two duplex trunks is not implemented yet.
 
 ## Development

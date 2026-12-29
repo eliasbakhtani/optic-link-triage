@@ -7,8 +7,9 @@ import sys
 from pathlib import Path
 
 from .engine import analyze_file, evaluate_queue
+from .isolation import IsolationCaseError, evaluate_isolation_case
 from .profiles import ProfileValidationError, load_profiles
-from .report import format_queue, format_verdict
+from .report import format_isolation_verdict, format_queue, format_verdict
 
 EXIT_CONFIG_ERROR = 2
 
@@ -34,7 +35,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_ana.add_argument("--profile", default=None, help="Override transceiver profile name.")
     p_ana.add_argument(
         "--parser",
-        choices=("auto", "ethtool", "eos", "mlxlink"),
+        choices=("auto", "ethtool", "eos", "mlxlink", "switch_ber"),
         default="auto",
         help="Input telemetry format.",
     )
@@ -56,7 +57,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_q.add_argument("--profiles", type=Path, default=None, help="Path to profiles.toml.")
     p_q.add_argument(
         "--parser",
-        choices=("auto", "ethtool", "eos", "mlxlink"),
+        choices=("auto", "ethtool", "eos", "mlxlink", "switch_ber"),
         default="auto",
         help="Input telemetry format.",
     )
@@ -72,6 +73,19 @@ def _build_parser() -> argparse.ArgumentParser:
     p_demo.add_argument(
         "--format",
         choices=("table", "json", "csv"),
+        default="table",
+        help="Output format.",
+    )
+
+    p_iso = sub.add_parser(
+        "isolate",
+        help="Evaluate a physical A/B swap-isolation case JSON for RMA gating.",
+    )
+    p_iso.add_argument("case", type=Path, help="Path to isolation case JSON file.")
+    p_iso.add_argument("--profiles", type=Path, default=None, help="Path to profiles.toml.")
+    p_iso.add_argument(
+        "--format",
+        choices=("table", "json"),
         default="table",
         help="Output format.",
     )
@@ -140,5 +154,17 @@ def main(argv: list[str] | None = None) -> int:
             return EXIT_CONFIG_ERROR
         print(format_queue(report, args.format))
         return report.max_exit_code
+
+    if args.command == "isolate":
+        if not args.case.is_file():
+            print(f"error: isolation case file not found: {args.case}", file=sys.stderr)
+            return EXIT_CONFIG_ERROR
+        try:
+            verdict = evaluate_isolation_case(args.case, bundle)
+        except IsolationCaseError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return EXIT_CONFIG_ERROR
+        print(format_isolation_verdict(verdict, args.format))
+        return verdict.exit_code
 
     return EXIT_CONFIG_ERROR

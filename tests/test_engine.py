@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -433,6 +434,93 @@ class EngineTests(unittest.TestCase):
             self.bundle,
         )
         self.assertEqual(v.parse_warnings, ("counter_reset:uncorrectable_cw",))
+
+    def test_prbs_lane_sync_loss_invalidates_zero_ber_and_never_passes(self) -> None:
+        fixture = ROOT / "fixtures" / "switch_ber" / "port-prbs31-glued-sync-loss.txt"
+        verdict = analyze_file(fixture, self.bundle)
+        self.assertEqual(verdict.status, "CRITICAL")
+        self.assertEqual(verdict.fault_group, "fec_ber_cliff")
+        self.assertEqual(verdict.action, "ISOLATE_LINK_AND_CAPTURE_FEC_COUNTERS")
+        self.assertEqual(verdict.exit_code, 10)
+        self.assertFalse(verdict.is_link_down)
+        self.assertTrue(any(m.detector == "prbs_lane_sync_loss" for m in verdict.matches))
+        self.assertTrue(any("0.0 BER invalidated" in ev for ev in verdict.evidence))
+
+    def test_fpp_dac_high_ber_and_healthy_dac_no_dom_not_all_los(self) -> None:
+        fixture = ROOT / "fixtures" / "switch_ber" / "port-fpp-400g-cr8-high-ber.txt"
+        verdict = analyze_file(fixture, self.bundle)
+        self.assertEqual(verdict.status, "CRITICAL")
+        self.assertEqual(verdict.fault_group, "fec_ber_cliff")
+        self.assertEqual(verdict.action, "ISOLATE_LINK_AND_CAPTURE_FEC_COUNTERS")
+        self.assertEqual(verdict.exit_code, 10)
+        self.assertFalse(verdict.is_link_down)
+
+        healthy_dac = PortTelemetry(
+            link_id="dac-ok",
+            parser_format="switch_ber",
+            profile_name="800G-DR8",
+            temperature_c=None,
+            voltage_v=None,
+            lanes=(),
+            fec=FECMetrics(
+                raw_pre_fec_ber=1.2e-8,
+                per_lane_pre_fec_ber=(1.2e-8,) * 8,
+            ),
+            media_type="DAC",
+            has_dom=False,
+        )
+        v_ok = evaluate_telemetry(healthy_dac, self.bundle)
+        self.assertEqual(v_ok.status, "PASS")
+        self.assertEqual(v_ok.exit_code, 0)
+        self.assertFalse(v_ok.is_link_down)
+        self.assertEqual(v_ok.priority_score, 0.0)
+
+    def test_local_laser_degradation_adds_swap_confirmation_annotation(self) -> None:
+        verdict = analyze_file(RACK / "port-05-laser-bias-drift-sr8.txt", self.bundle)
+        self.assertEqual(verdict.action, "REPLACE_LOCAL_TRANSCEIVER")
+        self.assertEqual(dict(verdict.annotations).get("requires_swap_confirmation"), True)
+
+    def test_dual_pf_shared_dom_inheritance_in_queue(self) -> None:
+        pf0 = """
+# link_id: port-dual-pf0
+# profile: 400G-DR4
+State                          : Active
+Width                          : 4x
+Module Serial Number           : SN-SHARED-9001
+PF Index                       : 0
+Temperature [C]                : 41.0
+Voltage [mV]                   : 3300.0
+TX Bias Current [mA]           : 50.0, 50.1, 49.9, 50.2
+TX Power [dBm]                 : 0.2, 0.3, 0.1, 0.2
+RX Power [dBm]                 : -1.5, -1.6, -12.8, -1.5
+Raw Physical BER               : 1.0E-8
+Effective Physical BER         : 15E-255
+Effective Physical Errors      : 0
+"""
+        pf1 = """
+# link_id: port-dual-pf1
+# profile: 400G-DR4
+State                          : Active
+Module Serial Number           : SN-SHARED-9001
+PF Index                       : 1
+Raw Physical BER               : 1.5E-8
+Effective Physical BER         : 15E-255
+Effective Physical Errors      : 0
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            (tmp_dir / "pf0.txt").write_text(pf0, encoding="utf-8")
+            (tmp_dir / "pf1.txt").write_text(pf1, encoding="utf-8")
+            report = evaluate_queue(tmp_dir, self.bundle)
+            by_id = {v.link_id: v for v in report.verdicts}
+            self.assertEqual(by_id["port-dual-pf0"].action, "CLEAN_OR_REPLACE_MPO_PATCH_LANE")
+            self.assertEqual(by_id["port-dual-pf1"].action, "CLEAN_OR_REPLACE_MPO_PATCH_LANE")
+            self.assertIn(
+                "shared_dom_inherited_from_primary_pf", by_id["port-dual-pf1"].parse_warnings
+            )
+            self.assertNotIn(
+                "shared_dom_inherited_from_primary_pf", by_id["port-dual-pf0"].parse_warnings
+            )
 
 
 if __name__ == "__main__":

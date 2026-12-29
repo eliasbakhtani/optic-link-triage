@@ -1,7 +1,9 @@
-# Synthetic Rack Fixtures
+# Synthetic Fixtures
 
-All captures in `fixtures/rack/` are synthetic inputs modeling public CLI formats
-(`ethtool -m`, Arista EOS DOM and error counters, and `mlxlink`-style key-value diagnostics).
+All captures and isolation cases under `fixtures/` are synthetic inputs modeling public CLI formats
+(`ethtool -m`, Arista EOS DOM/error counters, `mlxlink`, and switch console PRBS/BER tables).
+
+## `fixtures/rack/`
 
 | Fixture | Format | Profile | Scenario |
 | --- | --- | --- | --- |
@@ -14,3 +16,18 @@ All captures in `fixtures/rack/` are synthetic inputs modeling public CLI format
 | `port-07-all-lane-los-trunk.txt` | `ethtool` | `800G-DR8` | All 8 Rx lanes at `0.0000 mW / -inf dBm`, local Tx nominal |
 | `port-08-multi-fault-conflict.txt` | `ethtool` | `800G-DR8` | Lane 2 Rx drop plus host Vcc low alarm (`2.98 V`) |
 | `port-09-corrupt-eeprom.txt` | `ethtool` | `800G-DR8` | `NaN` temperature and truncated lane dump |
+
+## `fixtures/switch_ber/`
+
+| Fixture | Format | Scenario |
+| --- | --- | --- |
+| `port-prbs31-glued-sync-loss.txt` | `switch_ber` | Glued `||` PRBS31 rows, two `SFP test all` passes (last used), lane 1 `LINK_DOWN` printing `0.0` BER invalidated |
+| `port-fpp-400g-cr8-high-ber.txt` | `switch_ber` | 8-lane passive copper (`400G-CR8`, `RS544-2xN`, `has_dom=False`) with lane 5 (`fpp19[4]`) at `3.2e-4` BER |
+
+## `fixtures/isolation/`
+
+| Fixture | Verdict | Exit | Scenario |
+| --- | --- | --- | --- |
+| `case-module-follows-rma.json` | `FAULT_FOLLOWED_MODULE_RMA_OPTIC` | `10` | T0/T1 fail, control Y passes, Y on A passes, X on B fails -> RMA approved |
+| `case-port-stays-no-rma.json` | `FAULT_STAYED_ON_PORT_OR_TRUNK` | `10` | T0/T1 fail, control Y passes, Y on A fails, X on B passes -> do not RMA optic |
+| `case-incomplete-needs-control.json` | `INDETERMINATE_NEEDS_PHYSICAL_STEP` | `20` | T0/T1 fail, missing control and A/B swap captures -> gated on next physical step |

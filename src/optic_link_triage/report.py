@@ -7,6 +7,7 @@ import io
 import json
 from typing import Any
 
+from .isolation import IsolationVerdict
 from .models import PortVerdict, RackQueueReport
 
 
@@ -209,3 +210,72 @@ def _format_csv(verdicts: list[PortVerdict]) -> str:
             ]
         )
     return buf.getvalue().rstrip("\n")
+
+
+def isolation_verdict_to_dict(verdict: IsolationVerdict) -> dict[str, Any]:
+    """Convert an IsolationVerdict into a JSON-safe dictionary."""
+    return {
+        "case_id": verdict.case_id,
+        "control_module_sn": verdict.control_module_sn,
+        "exit_code": verdict.exit_code,
+        "media_type": verdict.media_type,
+        "next_physical_step": verdict.next_physical_step,
+        "port_a": verdict.port_a,
+        "port_b": verdict.port_b,
+        "profile_sha256": verdict.profile_sha256,
+        "reasons": list(verdict.reasons),
+        "rma_recommended": verdict.rma_recommended,
+        "schema_version": verdict.schema_version,
+        "stages": [
+            {
+                "capture_path": st.capture_path,
+                "cleaned": st.cleaned,
+                "load_state": st.load_state,
+                "module_sn": st.module_sn,
+                "outcome": st.outcome,
+                "port": st.port,
+                "reseated": st.reseated,
+                "stage": st.stage,
+                "verdict_action": st.verdict_action,
+            }
+            for st in verdict.stages
+        ],
+        "suspect_module_sn": verdict.suspect_module_sn,
+        "verdict": verdict.verdict,
+    }
+
+
+def format_isolation_verdict(verdict: IsolationVerdict, fmt: str) -> str:
+    """Format an IsolationVerdict as table or json."""
+    if fmt == "json":
+        return json.dumps(
+            isolation_verdict_to_dict(verdict), indent=2, sort_keys=True, allow_nan=False
+        )
+    lines = [
+        f"case_id           : {verdict.case_id}",
+        f"verdict           : {verdict.verdict} (exit {verdict.exit_code})",
+        f"rma_recommended   : {str(verdict.rma_recommended).lower()}",
+        f"media_type        : {verdict.media_type}",
+        f"suspect_module    : {verdict.suspect_module_sn or '-'} (port_a={verdict.port_a or '-'})",
+        f"control_module    : {verdict.control_module_sn or '-'} (port_b={verdict.port_b or '-'})",
+        f"profiles_sha      : {verdict.profile_sha256[:12]} (schema v{verdict.schema_version})",
+        f"next_physical_step: {verdict.next_physical_step}",
+    ]
+    if verdict.stages:
+        lines.append("stages            :")
+        for st in verdict.stages:
+            flags: list[str] = []
+            if st.cleaned:
+                flags.append("cleaned")
+            if st.reseated:
+                flags.append("reseated")
+            flag_txt = f" [{','.join(flags)}]" if flags else ""
+            lines.append(
+                f"  - {st.stage:<7} {st.outcome:<8} sn={st.module_sn} "
+                f"port={st.port} load={st.load_state}{flag_txt}"
+            )
+    if verdict.reasons:
+        lines.append("reasons           :")
+        for reason in verdict.reasons:
+            lines.append(f"  - {reason}")
+    return "\n".join(lines)

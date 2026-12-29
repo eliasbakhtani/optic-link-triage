@@ -30,7 +30,6 @@ optic-link-triage = "optic_link_triage.cli:main"
 
 [project.urls]
 Repository = "https://github.com/eliasbakhtani/optic-link-triage"
-Documentation = "https://eliasbakhtani.github.io/optic-link-triage/"
 
 [tool.setuptools.packages.find]
 where = ["src"]

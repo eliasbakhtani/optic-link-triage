@@ -1,8 +1,6 @@
 # optic-link-triage
 
-`optic-link-triage` parses 400G and 800G optical transceiver DOM captures plus link error counters, evaluates physical-layer fault detectors without short-circuiting, and emits a deterministic rack triage queue. It requires Python 3.11+ and uses only the standard library at runtime.
-
-Design note: [eliasbakhtani.github.io/optic-link-triage](https://eliasbakhtani.github.io/optic-link-triage/)
+When a 400G/800G link drops or runs high pre-FEC BER, the default reflex on the floor is to pull and RMA the optic. Half the time one dirty MPO lane is sitting 10 dB below its siblings and a ferrule clean fixes it in two minutes. This parses `ethtool -m`, Arista EOS DOM/counter tables, and `mlxlink` captures offline to separate single-lane MPO grime, uniform trunk attenuation, laser bias drift, and KP4 FEC cliff issues. Python 3.11+, stdlib only.
 
 ## Install
 
@@ -92,6 +90,12 @@ Module-embedded DOM thresholds override profile defaults when all four corners (
 - **KP4 RS-FEC(544,514)**: `rs544_cw_fail_prob(ber)` evaluates the i.i.d. binomial tail `P(K > 15)` for 10-bit symbols in log space (`8.152e-13` at the `2.4e-4` cliff). Real PAM4 receivers with 1-tap DFE produce burst errors, so empirical post-FEC frame error rates can exceed the i.i.d. curve by orders of magnitude at the same pre-FEC BER.
 - **Fail-closed conflict resolution**: Every detector runs on every valid port. Reinforcing matches in the same `(fault_group, action)` merge; distinct fault groups or incompatible actions emit `ESCALATE_MULTI_FAULT_CONFLICT` with `confidence=0.0` and exit code `20`.
 - **Priority queue score**: `S = min(100, base + fec_penalty + los_or_down_penalty + flap_penalty + blast_radius_bonus + escalation_bonus)`, ordered by `(-score, -is_link_down, -uncorrectable_delta, link_id)`.
+
+## Known limitations
+
+- Offline file parser only — no live SSH/switch collection or live CMIS Page 11h latch reads.
+- Expects clean per-port captures rather than raw multi-switch dumps with vendor-specific CLI banners.
+- `800G-2xFR4` bank checks evaluate each 4-lane bank independently; cross-bank offset flagging between the two duplex trunks is not implemented yet.
 
 ## Development
 
